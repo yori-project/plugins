@@ -1,0 +1,96 @@
+name: Stage reviewed registry
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [renew, approve, withdraw, block]
+        required: true
+      fingerprint:
+        description: Exact release fingerprint for a decision
+        type: string
+      reuse:
+        description: Reuse previous authenticated catalog for emergency response
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: registry-signing
+  cancel-in-progress: false
+jobs:
+  stage:
+    if: github.ref_protected && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    environment: registry-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Require this exact single-use reviewed reservation
+        env:
+          RESERVATION: ${{ vars.REGISTRY_RESERVATION }}
+          DECISION: ${{ inputs.operation }}
+          PIN: ${{ inputs.fingerprint }}
+          REUSE: ${{ inputs.reuse }}
+          CHECKPOINT: ${{ vars.APPROVALS_SHA256 }}
+        run: |
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$RESERVATION" == "$GITHUB_RUN_ID/$GITHUB_SHA/$CHECKPOINT/$DECISION/$PIN/$REUSE" ]]
+          case "$DECISION" in
+            renew) [[ -z "$PIN" ]] ;;
+            approve|withdraw|block) [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test reviewed sources and build an offline signer
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+      - name: Generate public catalog
+        if: ${{ !inputs.reuse }}
+        run: target/debug/registry validate . "$RUNNER_TEMP/catalog.json"
+      - name: Match previous generation against protected checkpoint
+        env:
+          CHECKPOINT: ${{ vars.APPROVALS_SHA256 }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          [[ "$CHECKPOINT" =~ ^[0-9a-f]{64}$ ]]
+          mkdir previous
+          for name in approvals catalog; do
+            curl -q --fail --silent --show-error --max-time 30 --max-filesize 2097152 "https://yori-project.github.io/panels/$name.json" -o "previous/$name.json"
+          done
+          printf '%s  previous/approvals.json\n' "$CHECKPOINT" | sha256sum --check -
+      - name: Sign a new generation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          PIN: ${{ inputs.fingerprint }}
+          REUSE: ${{ inputs.reuse }}
+          AUTHORITY: ${{ vars.REGISTRY_PUBLIC_KEY_HEX }}
+          SEED: ${{ secrets.REGISTRY_SEED_BASE64 }}
+        shell: bash
+        run: |
+          catalog="$RUNNER_TEMP/catalog.json"
+          if [[ "$REUSE" == true ]]; then catalog=reuse; fi
+          args=()
+          if [[ "$OPERATION" != renew ]]; then
+            if [[ "$OPERATION" == withdraw ]]; then
+              args=(withdraw "$PIN")
+            else
+              args=("$OPERATION" "decisions/$PIN.json" "$PIN")
+            fi
+          fi
+          printf %s "$SEED" | base64 -d | env -u SEED target/debug/registry stage "$RUNNER_TEMP/previous" "$catalog" "$RUNNER_TEMP/pair" "$AUTHORITY" "${args[@]}"
+      - name: Verify the staged pair using the protected public key
+        env:
+          AUTHORITY: ${{ vars.REGISTRY_PUBLIC_KEY_HEX }}
+        run: target/debug/registry verify "$RUNNER_TEMP/pair" "$AUTHORITY"
+      - name: Stage only the two public files for publication review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reviewed-registry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pair/*.json
+          if-no-files-found: error
+          retention-days: 3

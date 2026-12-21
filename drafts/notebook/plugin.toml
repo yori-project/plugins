@@ -1,0 +1,9 @@
+# Inactive until the first real release. Replace every empty value before submission.
+repository = "https://github.com/yori-project/yori-notebook-plugin"
+publisher = "Yori Project"
+description = "Capture ideas, search notes and organise your board offline."
+version = ""
+fingerprint = ""
+readme = ""
+notes = ""
+screenshots = []

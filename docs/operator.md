@@ -1,0 +1,143 @@
+# Review and stage a registry generation
+
+The public registry holds references only. An operator decision is
+independent of the listing. Review the publisher key, repository control,
+Apple team, platform signature, notarisation, source, reproducible binary
+digest, requested permissions and refusal behavior before approving.
+Review the rendered README, images and release notes. Never run software
+from a submission on the signing runner. An unlisted release can be
+approved or blocked with its public signed manifest and fingerprint.
+
+## Initial setup
+
+1. Protect the default branch, disallow bypasses and require independent
+   maintainer review of the toolchain, lockfile, workflows, official
+   provenance, decisions and package changes. Require reference validation.
+   The PR workflow runs reviewed base tooling on bounded regular reference blobs
+   at the immutable head SHA, without checking out the candidate. Keep token permissions read-only, with no
+   secrets or shared caches. Test changes to tooling in isolation before
+   review. The initial trusted workflow requires a separately reviewed
+   bootstrap commit in an empty repository.
+2. Establish a dedicated Ed25519 policy authority through the release
+   process. Provision its **public** key in the app once, independently
+   from the app-owned sandbox probe. Keep publisher keys separate.
+   Use an offline signer or configure a protected GitHub environment named
+   `registry-signing` restricted to the protected default branch. Require
+   reviewers, prevent self-review and administrative bypasses. Set
+   `REGISTRY_PUBLIC_KEY_HEX` to the 64 lowercase hex digits of the public key.
+   The workflow expects the private 32-byte seed in an environment secret
+   named `REGISTRY_SEED_BASE64`, in standard base64. Never put it in a
+   repository, command argument, artifact or log. See GitHub's
+   [environment controls](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+   and [workflow safeguards](https://docs.github.com/en/actions/reference/security/secure-use).
+3. Configure the Yori-controlled public HTTPS directory
+   `https://yori-project.github.io/panels/` for exact static JSON bytes,
+   direct HTTP 200 responses without redirects and short cache lifetimes.
+   Serve `catalog.json` and `approvals.json`. The latter signs the SHA-256
+   of the first. Confirm control and test with an isolated client before
+   enabling distribution. Deploy block-aware app readers before changing
+   policy schema. Older readers cannot enforce these denials.
+4. Bootstrap a new authority once using the offline procedure below.
+   Never restart an existing sequence. Record the published policy file's
+   SHA-256 as `APPROVALS_SHA256` in the protected environment.
+
+## Offline staging
+
+Build the reviewed tool with `cargo build --locked`. The commands below
+are independent examples for a secure operator. Each signing invocation
+reads exactly 32 raw bytes from its protected standard input. Supply the
+pinned public key in `authority` and exact release fingerprint in `pin`.
+Keep `current` as the single authoritative directory of both files, with
+a backed-up high-water generation and trusted clock. Verify its checkpoint
+before use. Choose one operation per generation.
+
+```sh
+tool=target/debug/registry
+"$tool" validate . target/catalog.json
+"$tool" stage init target/catalog.json first "$authority"
+"$tool" stage current target/catalog.json next "$authority"
+"$tool" stage current target/catalog.json next "$authority" approve release.json "$pin"
+"$tool" stage current reuse next "$authority" withdraw "$pin"
+"$tool" stage current reuse next "$authority" block release.json "$pin"
+```
+
+With no `community` or `official` listings, validation produces `[]`.
+This allows a first generation with no approvals while a publisher
+prepares an unlisted release. The second command is bootstrap only.
+Run it from one protected, persistent working directory for the authority.
+It exclusively creates
+`bootstrap-<public-key-hex>` there before signing. Retain this reservation
+with the authority records. A different working directory or machine
+cannot see this reservation. Never initialize the same authority there.
+Use the absolute path to the reviewed tool when outside the checkout.
+
+The third command renews or changes the
+catalog without changing decisions. The last two work without contacting
+the publisher. Withdrawal needs only the fingerprint. For emergency
+blocking use a previously retained signed manifest even if the release
+is gone. The block remains for that fingerprint and digest, including
+republished bytes. Removing a listing does not revoke approval or block it.
+The tool refuses approval or listing with the policy authority as publisher.
+If that key was misused, an emergency block can still cover the fingerprint
+and binary digest while the listing remains visible.
+
+Staging verifies the prior signature, key, schema, lifetime and catalog
+binding on reuse. It checks the clock and creates `<output>.pending`
+before reserving a single successor by exclusive file creation in the
+prior directory. Only then does it sign, write the pair and rename the
+pending directory. Never sign two branches from copied checkpoints. Never
+remove the reservation to retry. Preserve the authoritative copy and
+recover the staged files if interrupted. Escalate uncertain signing state
+to the release authority before continuing.
+
+### Independent verification
+
+Use the pinned public key from the protected configuration, never a key
+supplied alongside the staged files. These checks require no private key.
+
+```sh
+"$tool" verify first "$authority"
+"$tool" verify next "$authority"
+```
+
+Verify every pair before handoff. The command checks the signature,
+validity interval, catalog hash and catalog contents. It reports the
+generation and both SHA-256 hashes. A valid, unexpired pair can still be
+old. Compare the previous pair to the independent protected checkpoint
+and require exactly one generation of advancement. An expired previous
+generation can still be renewed from its trusted checkpoint.
+
+## Protected workflow and publication handoff
+
+Keep the verified publisher envelope as `decisions/<fingerprint>.json`
+on the reviewed branch for approval or blocking. Dispatch **Stage reviewed
+registry** on that branch. Use **reuse** when the upstream is unavailable.
+Leave the fingerprint blank for renewal. Before granting environment
+approval verify the immutable commit and exact operation. Check that no
+previous pair is outstanding. Set the protected `REGISTRY_RESERVATION`
+for that one waiting workflow run to the following slash-separated string.
+
+```text
+run_id/commit_sha/approvals_sha256/operation/fingerprint/reuse
+```
+
+Use lower-case true or false for reuse and retain both slashes around
+an empty fingerprint. The reservation rejects reruns, concurrent
+dispatches and changed inputs. Only a protected reviewer may replace it.
+Do not authorize a new reservation until the previous signed pair has
+been accounted for and the published checkpoint advanced.
+
+After signing, a separate step verifies the pair with the protected public
+key before the job stages the two public files. A separate protected publisher
+must independently review the diff and exact generation, confirm the
+previous checkpoint has not changed, verify both hashes and the signature,
+and atomically deploy the pair. If the host cannot switch both together,
+make an emergency block visible first. A mismatched catalog fails closed.
+Read back the exact served bytes before advancing the checkpoint. Preserve
+the new pair securely and clear the reservation. On failed artifact upload
+or publication stop issuance and reconcile the signed generation with
+the authority. Never publish a lower generation or a fork. Renew well
+before seven days. Offline clients learn blocks on refresh or review
+and stop opening releases on expiry. Running sessions are not killed.
+
+No deployment target or key is provisioned by these instructions.
