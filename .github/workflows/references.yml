@@ -32,4 +32,4 @@ jobs:
           git fetch --no-tags --depth=1 --no-recurse-submodules https://github.com/yori-project/plugins.git "refs/pull/$NUMBER/head"
           [[ "$(git rev-parse FETCH_HEAD)" == "$HEAD_SHA" ]]
           target/debug/registry references "$HEAD_SHA" "$RUNNER_TEMP/candidate"
-          target/debug/registry validate "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/catalog.json"
+          target/debug/registry validate "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/catalog.json" "$HEAD_SHA"
