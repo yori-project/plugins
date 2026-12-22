@@ -1,0 +1,3 @@
+[submodule "sources/notebook"]
+	path = sources/notebook
+	url = https://github.com/yori-project/yori-notebook-plugin.git

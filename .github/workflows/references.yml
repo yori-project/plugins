@@ -1,6 +1,6 @@
 name: Validate registry submissions
 on:
-  pull_request_target:
+  pull_request:
 permissions:
   contents: read
 jobs:
