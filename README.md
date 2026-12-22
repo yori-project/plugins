@@ -7,9 +7,10 @@ repository for source code, documentation and releases.
 
 | Plugin | What it does | Source for review | Availability |
 | --- | --- | --- | --- |
-| [Notebook](https://github.com/yori-project/yori-notebook-plugin) | Search notes and organise the same notes as cards on a Kanban board. | [Pinned source](sources/notebook) | Unreleased |
+| [Notebook](https://github.com/yori-project/yori-notebook-plugin) | Search notes and organise the same notes as cards on a Kanban board. | [`b1dbc21`](https://github.com/yori-project/yori-notebook-plugin/tree/b1dbc2171b9250a7e20d2eb6d326cf2964d22fef) | Unreleased |
 
-See [plugin sources](sources/README.md) to inspect the pinned revisions locally.
+Browse the [source submodules](https://github.com/yori-project/plugins/tree/main/sources)
+or [inspect a revision locally](sources/README.md).
 
 ## Community plugins
 
