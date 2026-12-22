@@ -179,3 +179,30 @@ fn rejects_unreviewed_bytes_version_source_or_permissions() {
     assert!(!f.dir.join("staged").exists());
     assert!(!f.dir.join("staged.pending").exists());
 }
+
+#[test]
+fn a_gitlink_must_point_directly_to_a_commit() {
+    let f = Fixture::new("object-types");
+    let repo = f.dir.join("plugin");
+    git(&repo, &["tag", "-a", "release", "-m", "Sample tag"]);
+    for reference in ["HEAD^{tree}", "refs/tags/release"] {
+        let object = git(&repo, &["rev-parse", reference]);
+        git(&f.dir, &["update-index", "--cacheinfo", "160000", &object, "sources/planner"]);
+        f.pin(&f.review.replace(&f.source, &object));
+        assert!(!f.stage("staged"), "{reference} was accepted as a commit");
+        assert!(!f.dir.join("staged").exists());
+    }
+}
+
+#[test]
+fn replacement_refs_cannot_change_the_reviewed_source() {
+    let f = Fixture::new("replace");
+    let repo = f.dir.join("plugin");
+    fs::write(repo.join("release/README.md"), "Substituted preview").unwrap();
+    git(&repo, &["add", "release"]);
+    let replacement = commit(&repo);
+    git(&repo, &["replace", &f.source, &replacement]);
+    assert_eq!(git(&repo, &["show", &format!("{}:release/README.md", f.source)]), "Substituted preview");
+    assert!(f.stage("staged"));
+    assert_eq!(json_file(&f.dir.join("staged"), "catalog.json")[0]["readme"], "Reviewed preview");
+}

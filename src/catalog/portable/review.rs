@@ -33,11 +33,14 @@ impl Review {
         let review: Self = toml::from_str(std::str::from_utf8(&bytes)?)?;
         review.validate(module)?;
         review.check_link(id, tree)?;
-        review.check_version(repo)?;
+        review.check_source(repo)?;
         Ok(review)
     }
 
-    fn check_version(&self, repo: &str) -> Result<()> {
+    fn check_source(&self, repo: &str) -> Result<()> {
+        // Git reports every gitlink as a commit even when its target is a tree or tag.
+        let kind = git(&["-C", repo, "cat-file", "-t", &self.source], REVIEW_LIMIT)?;
+        ensure!(kind == b"commit\n", "source pin must identify a commit");
         let cargo = blob(repo, &self.source, "Cargo.toml", METADATA_LIMIT)?;
         let manifest: Cargo = toml::from_str(std::str::from_utf8(&cargo)?)?;
         ensure!(self.version == format!("v{}", manifest.package.version), "wrong source version");
