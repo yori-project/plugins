@@ -9,7 +9,7 @@ check:
 builder-check:
     cargo test --locked --test reproduce -- --ignored
 
-# Rebuild a listed or drafted plugin from its pinned source. Never run this where a key is.
-reproduce id out="target/reproduced":
+# Rebuild a plugin from a clone of its source, as pinned by a catalogue commit. Run from main, never from a pull request's checkout.
+reproduce id source commit="HEAD" out="target/reproduced":
     cargo build --locked
-    target/debug/registry reproduce {{ quote(id) }} {{ quote("sources" / id) }} {{ quote(out) }}
+    target/debug/registry reproduce {{ quote(id) }} {{ quote(source) }} {{ quote(out) }} {{ quote(commit) }}

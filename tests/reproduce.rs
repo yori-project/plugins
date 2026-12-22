@@ -78,6 +78,9 @@ fn main() {{
     assert!(fs::write("/cargo/config.toml", "").is_err());
     assert!(TcpStream::connect("{listening}").is_err());
     assert!(fs::read_dir("/sys/class/net").is_err());
+    let input = fs::read_link("/proc/self/fd/0").unwrap();
+    assert!(input.ends_with("null"), "{{input:?}}");
+    println!("sample says it reproduces its pinned module");
 }}
 "#
         ),
@@ -85,6 +88,7 @@ fn main() {{
     assert!(Path::new(HOST_SECRET).exists());
     let (built, log) = plugin.build("out");
     assert!(built, "{log}");
+    assert!(!log.contains("sample says"), "{log}");
     assert!(fs::read(plugin.0.join("out/panel-v4.wasm")).unwrap().starts_with(b"\0asm\x01\0\0\0"));
 }
 

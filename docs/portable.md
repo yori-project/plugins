@@ -71,26 +71,47 @@ a Mac produces a working module with a different digest.
    git add sources/my-plugin community/my-plugin
    ```
 
-For an update repeat steps 2 and 4–7 with a higher version and the same
-key. People can also install a release by its GitHub URL without a
-listing, after an explicit warning.
+For an update repeat steps 2 and 4–6 with a higher version and the same
+key. Then move the existing submodule instead of adding one:
+
+```sh
+git submodule update --init -- sources/my-plugin
+git -C sources/my-plugin fetch origin
+git -C sources/my-plugin checkout <new commit>
+git add sources/my-plugin community/my-plugin
+```
+
+People can also install a release by its GitHub URL without a listing,
+after an explicit warning.
 
 ## Review a portable plugin
+
+**Never check out the pull request.** Its copy of these tools would run
+on your machine. Stay on the current `main` and let the tool read the
+request's commit.
 
 1. Read the source at the pinned commit, or the diff from the last pin.
    Include `Cargo.lock`, build scripts, procedural macros and the reason
    for each permission.
-2. On x86-64 Linux with no credentials and no signing key, check out the
-   submodule and run `just reproduce <id>`. It takes the reference from
-   the committed catalogue and fails unless the source is that commit and
-   version and two isolated builds both match the pinned digest.
+2. On x86-64 Linux with no credentials and no signing key, fetch the
+   request and a plain clone of the plugin, then reproduce it.
+
+   ```sh
+   git switch main && git pull
+   git fetch origin refs/pull/<number>/head
+   git clone --no-checkout https://github.com/me/my-plugin.git ../review
+   just reproduce my-plugin ../review "$(git rev-parse FETCH_HEAD)"
+   ```
+
+   This fails unless the source is that commit and version and two
+   isolated builds both match the pinned digest.
 3. Only after it passes, follow the [operator guide](operator.md) to
    approve the exact fingerprint. Blocking never needs a reproduction.
 
 The builder reads raw Git objects, so the source's own Git settings
 cannot change what is built. It uses this repository's pinned Rust
 toolchain and ignores the plugin's. Submitted code runs only with no
-network, no home folder, no environment and a read-only source. Cargo's
+network, terminal, home folder or environment, and a read-only source. Cargo's
 download step alone has a network, and no submitted code runs in it.
 
 ## Rehearse in the test harness
@@ -102,7 +123,7 @@ never written down, so no released app trusts it. For Notebook:
 
 ```sh
 git submodule update --init -- sources/notebook
-just reproduce notebook
+just reproduce notebook sources/notebook
 target/debug/registry portable-demo notebook sources/notebook target/reproduced/panel-v4.wasm target/fixture
 ```
 

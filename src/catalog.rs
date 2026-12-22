@@ -262,17 +262,16 @@ fn png(bytes: &[u8], remaining: &mut usize) -> Result<()> {
     Ok(())
 }
 
-/// The pin a committed listing or draft holds for `id`.
-pub fn pin_for(id: &str) -> Result<Pin> {
+/// The pin a listing or draft in the catalogue commit `tree` holds for `id`.
+pub fn pin_for(id: &str, tree: &str) -> Result<Pin> {
     ensure!(manifest::segment(id), "invalid id");
-    let tree = source::resolve("HEAD")?;
     for kind in ["official", "community"] {
-        if let Ok(bytes) = source::blob(".", &tree, &format!("{kind}/{id}/plugin.toml"), 4096) {
+        if let Ok(bytes) = source::blob(".", tree, &format!("{kind}/{id}/plugin.toml"), 4096) {
             let reference: Reference = toml::from_str(std::str::from_utf8(&bytes)?)?;
             return reference.pin();
         }
     }
-    Ok(portable::Review::read(id, &tree)?.pin())
+    Ok(portable::Review::read(id, tree)?.pin())
 }
 
 #[cfg(test)]

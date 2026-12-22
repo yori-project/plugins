@@ -21,10 +21,12 @@ use std::{
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const LOCK_LIMIT: usize = 1024 * 1024;
 
-/// Fail unless the committed pin for `id` is what its source builds.
-pub fn check(id: &str, repo: &str, out: &Path) -> Result<()> {
-    let pin = catalog::pin_for(id)?;
-    pin.check_link(id, &source::resolve("HEAD")?)?;
+/// Fail unless the pin for `id` in this catalogue commit is what its source
+/// builds. A commit under review is only read, never checked out.
+pub fn check(id: &str, commit: &str, repo: &str, out: &Path) -> Result<()> {
+    let tree = source::resolve(commit)?;
+    let pin = catalog::pin_for(id, &tree)?;
+    pin.check_link(id, &tree)?;
     pin.check_source(repo)?;
     let digest = build(repo, &pin.commit, out)?;
     ensure!(digest == pin.digest, "the source builds {digest}, but the reference pins {}", pin.digest);
@@ -40,7 +42,7 @@ pub fn build(repo: &str, commit: &str, out: &Path) -> Result<String> {
     let work = Workspace::create(&out.with_added_extension("pending"))?;
     export::commit(repo, commit, &work.source)?;
     check_dependencies(&read(&work.source.join("Cargo.lock"), LOCK_LIMIT).context("a committed Cargo.lock")?)?;
-    let sandbox = Sandbox::new(&work.source, &work.cargo)?;
+    let sandbox = Sandbox::new(&work.source, &work.cargo, work.root.join("log"))?;
     sandbox.cargo(Network::Allowed, &work.first, &["fetch", "--locked"])?;
     let first = work.compile(&sandbox, &work.first)?;
     let second = work.compile(&sandbox, &work.second)?;
@@ -75,18 +77,7 @@ impl Workspace {
     fn compile(&self, sandbox: &Sandbox, target: &Path) -> Result<Vec<u8>> {
         let build = ["build", "--locked", "--offline", "--release", "--target", PORTABLE_TARGET];
         sandbox.cargo(Network::Denied, target, &build)?;
-        let release = target.join(PORTABLE_TARGET).join("release");
-        let mut modules = Vec::new();
-        for entry in fs::read_dir(&release)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|kind| kind == "wasm") {
-                modules.push(path);
-            }
-        }
-        let [module] = modules.as_slice() else { anyhow::bail!("expected exactly one program in the package") };
-        let bytes = read(module, catalog::MAX)?;
-        catalog::check_module(&bytes)?;
-        Ok(bytes)
+        built_module(target)
     }
 }
 
@@ -98,10 +89,30 @@ impl Drop for Workspace {
     }
 }
 
+/// The one program a finished build left. The build owned this folder, so
+/// never follow a link inside it.
+fn built_module(target: &Path) -> Result<Vec<u8>> {
+    let release = target.join(PORTABLE_TARGET).join("release");
+    ensure!(release.canonicalize()? == release, "the build replaced its output folder with a link");
+    let mut modules = Vec::new();
+    for entry in fs::read_dir(&release)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|kind| kind == "wasm") {
+            modules.push(path);
+        }
+    }
+    let [module] = modules.as_slice() else { anyhow::bail!("expected exactly one program in the package") };
+    let bytes = read(module, catalog::MAX)?;
+    catalog::check_module(&bytes)?;
+    Ok(bytes)
+}
+
 #[derive(Deserialize)]
 struct Lock {
     #[serde(default)]
     package: Vec<Locked>,
+    /// Patches nothing uses. Cargo would still contact their source.
+    patch: Option<toml::Table>,
 }
 #[derive(Deserialize)]
 struct Locked {
@@ -114,6 +125,7 @@ struct Locked {
 /// in the sandbox.
 fn check_dependencies(lock: &[u8]) -> Result<()> {
     let lock: Lock = toml::from_str(std::str::from_utf8(lock)?)?;
+    ensure!(lock.patch.is_none(), "Cargo.lock holds an unused patch");
     for package in lock.package {
         let trusted = match &package.source {
             None => true,

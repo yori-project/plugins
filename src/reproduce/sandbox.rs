@@ -3,11 +3,14 @@
 use crate::manifest::PORTABLE_TARGET;
 use anyhow::{Context, Result, ensure};
 use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const SECONDS: &str = "900";
+const REPORTED: u64 = 8 * 1024;
 
 #[derive(PartialEq)]
 pub(super) enum Network {
@@ -19,12 +22,13 @@ pub(super) struct Sandbox<'a> {
     toolchain: PathBuf,
     source: &'a Path,
     cargo_home: &'a Path,
+    log: PathBuf,
 }
 
 impl<'a> Sandbox<'a> {
     /// Use the toolchain this repository pins. Its real binaries never read
     /// the source's own toolchain file, as rustup's would.
-    pub fn new(source: &'a Path, cargo_home: &'a Path) -> Result<Self> {
+    pub fn new(source: &'a Path, cargo_home: &'a Path, log: PathBuf) -> Result<Self> {
         // Cargo hashes the build machine's own target into the module.
         ensure!(
             cfg!(all(target_os = "linux", target_arch = "x86_64")),
@@ -37,13 +41,37 @@ impl<'a> Sandbox<'a> {
             toolchain.join("lib/rustlib").join(PORTABLE_TARGET).is_dir(),
             "run rustup target add {PORTABLE_TARGET} in this repository first"
         );
-        Ok(Self { toolchain, source, cargo_home })
+        Ok(Self { toolchain, source, cargo_home, log })
     }
 
     pub fn cargo(&self, network: Network, target: &Path, args: &[&str]) -> Result<()> {
-        let status = self.command(network, target).arg("/toolchain/bin/cargo").args(args).status();
-        ensure!(status.context("cannot start the build sandbox")?.success(), "cargo {} failed", args[0]);
+        println!("cargo {} in the sandbox", args[0]);
+        // Never the reviewer's terminal: build code could read what is typed
+        // there or print a false result.
+        let log = File::create(&self.log)?;
+        let status = self
+            .command(network, target)
+            .arg("/toolchain/bin/cargo")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .status()
+            .context("cannot start the build sandbox")?;
+        ensure!(status.success(), "cargo {} failed, ending with\n{}", args[0], self.last_output()?);
         Ok(())
+    }
+
+    /// Untrusted text, with every line marked and control characters escaped.
+    fn last_output(&self) -> Result<String> {
+        let mut log = File::open(&self.log)?;
+        let start = log.metadata()?.len().saturating_sub(REPORTED);
+        log.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        log.take(REPORTED).read_to_end(&mut tail)?;
+        let lines =
+            String::from_utf8_lossy(&tail).lines().map(|l| format!("  | {}", l.escape_debug())).collect::<Vec<_>>();
+        Ok(lines.join("\n"))
     }
 
     fn command(&self, network: Network, target: &Path) -> Command {

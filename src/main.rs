@@ -31,12 +31,13 @@ fn main() -> Result<()> {
         ("validate", [root, out]) => validate(root, "HEAD", out),
         ("validate", [root, out, commit]) => validate(root, commit, out),
         ("build", [source, commit, out]) => reproduce::build(source, commit, Path::new(out)).map(drop),
-        ("reproduce", [id, source, out]) => reproduce::check(id, source, Path::new(out)),
+        ("reproduce", [id, source, out]) => reproduce::check(id, "HEAD", source, Path::new(out)),
+        ("reproduce", [id, source, out, commit]) => reproduce::check(id, commit, source, Path::new(out)),
         ("stage", [previous, catalog, out, authority, operation @ ..]) => {
             policy::stage(previous, catalog, Path::new(out), authority, operation)
         }
         _ => bail!(
-            "expected portable-demo ID SOURCE MODULE OUTPUT, candidate DIRECTORY PUBLISHER DESCRIPTION, references SHA DIRECTORY, validate ROOT CATALOG [COMMIT], build SOURCE COMMIT DIRECTORY, reproduce ID SOURCE DIRECTORY, verify PAIR PUBLIC_KEY or stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [ACTION MANIFEST PIN]"
+            "expected portable-demo ID SOURCE MODULE OUTPUT, candidate DIRECTORY PUBLISHER DESCRIPTION, references SHA DIRECTORY, validate ROOT CATALOG [COMMIT], build SOURCE COMMIT DIRECTORY, reproduce ID SOURCE DIRECTORY [COMMIT], verify PAIR PUBLIC_KEY or stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [ACTION MANIFEST PIN]"
         ),
     }
 }
