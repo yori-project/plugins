@@ -121,6 +121,43 @@ generation can still be renewed from its trusted checkpoint.
 
 ## Protected workflow and publication handoff
 
+### First generation
+
+For a new authority held by the protected environment, use **initialise**
+once in place of the offline bootstrap. Start from an empty catalogue
+with both public URLs returning 404. Leave the fingerprint blank and
+reuse off. Before approving, create a permanent `REGISTRY_BOOTSTRAP`
+environment variable with this exact value, separated by slashes.
+
+```text
+run_id/commit_sha/authority_public_key_hex/sha256_of_the_two_bytes_[]
+```
+
+Never replace this reservation. It binds the reviewed first attempt
+even after the hosted machine disappears. Keep the verified pair and
+pending digest outside workflow storage before deploying. If signing may
+have occurred and the result is lost, retire the authority. Never retry
+initialisation. Record `APPROVALS_SHA256` after verifying both live files.
+
+### Notebook reproduction
+
+Use `registry fingerprint RELEASE` to verify the signed release and read
+its fingerprint. After merging the listing, reproduce it on the isolated
+builder. Review the record and commit it as
+`decisions/<fingerprint>.record.json` alongside the release envelope.
+Dispatch **Attest reviewed Notebook build** with the fingerprint and the
+record hash printed by the builder. Before granting manual approval,
+compare both inputs with the independent build and release.
+
+Protect `registry-review` separately with main only, manual review and
+no bypass. Only this environment holds `REGISTRY_REVIEWER_SEED_BASE64`.
+Pin its public key as `REGISTRY_REVIEWER_KEY_HEX` in both environments.
+The reviewer checks the signed manifest and the public module against
+the record without running the module. Use the returned attestation for
+the next step within seven days of the rebuild.
+
+### Subsequent generations
+
 Keep the verified publisher envelope as `decisions/<fingerprint>.json`
 on the reviewed branch for approval or blocking. To approve a portable
 release, add the attestation as `decisions/<fingerprint>.reproduction.json`.

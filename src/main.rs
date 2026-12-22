@@ -20,6 +20,7 @@ use std::{fs, io::Read, path::Path};
 const USAGE: &str = "expected one of
   build SOURCE COMMIT DIRECTORY
   candidate DIRECTORY PUBLISHER DESCRIPTION
+  fingerprint RELEASE
   validate ROOT CATALOG [COMMIT]
   references COMMIT DIRECTORY
   reproduce ID SOURCE DIRECTORY [COMMIT]
@@ -34,6 +35,12 @@ const USAGE: &str = "expected one of
 fn main() -> Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["fingerprint", release] => {
+            let bytes = read(Path::new(release), signed::LIMIT)?;
+            let (verified, _) = signed::Envelope::release(&bytes, github::TARGET)?;
+            println!("{}", verified.fingerprint());
+            Ok(())
+        }
         ["build", source, commit, out] => reproduce::build(source, commit, Path::new(out)),
         ["candidate", root, publisher, description] => {
             print!("{}", catalog::candidate::generate(Path::new(root), publisher, description)?);
