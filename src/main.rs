@@ -34,26 +34,9 @@ const USAGE: &str = "expected one of
 
 fn main() -> Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["fingerprint", release] => {
-            let bytes = read(Path::new(release), signed::LIMIT)?;
-            let (verified, _) = signed::Envelope::release(&bytes, github::TARGET)?;
-            println!("{}", verified.fingerprint());
-            Ok(())
-        }
-        ["build", source, commit, out] => reproduce::build(source, commit, Path::new(out)),
-        ["candidate", root, publisher, description] => {
-            print!("{}", catalog::candidate::generate(Path::new(root), publisher, description)?);
-            Ok(())
-        }
-        ["validate", root, out] => validate(root, "HEAD", out, &github::Github),
-        ["validate", root, out, commit] => validate(root, commit, out, &github::Github),
-        ["references", commit, out] => references::extract(commit, Path::new(out)),
-        ["reproduce", id, source, out] => reproduce::check(id, "HEAD", source, Path::new(out)),
-        ["reproduce", id, source, out, commit] => reproduce::check(id, commit, source, Path::new(out)),
-        ["reproduce-release", release, source, out] => {
-            reproduce::check_release(Path::new(release), source, Path::new(out))
-        }
+    let words = arguments.iter().map(String::as_str).collect::<Vec<_>>();
+    match words.as_slice() {
+        ["fingerprint", release] => print_fingerprint(Path::new(release)),
         ["attest", release, reproduction, built, reviewer] => {
             evidence::attest(Path::new(release), Path::new(reproduction), built, reviewer)
         }
@@ -68,9 +51,38 @@ fn main() -> Result<()> {
         ["pack", authority, releases, out, ..] => {
             rehearsal::pack(authority, &Releases(releases.into()), Path::new(out), &arguments[4..])
         }
+        other => prepare_release(other),
+    }
+}
+
+fn print_fingerprint(release: &Path) -> Result<()> {
+    let bytes = read(release, signed::LIMIT)?;
+    let (verified, _) = signed::Envelope::release(&bytes, github::TARGET)?;
+    println!("{}", verified.fingerprint());
+    Ok(())
+}
+
+fn prepare_release(arguments: &[&str]) -> Result<()> {
+    match arguments {
+        ["build", source, commit, out] => reproduce::build(source, commit, Path::new(out)),
+        ["reproduce", id, source, out] => reproduce::check(id, "HEAD", source, Path::new(out)),
+        ["reproduce", id, source, out, commit] => reproduce::check(id, commit, source, Path::new(out)),
+        ["reproduce-release", release, source, out] => {
+            reproduce::check_release(Path::new(release), source, Path::new(out))
+        }
+        ["candidate", root, publisher, description] => print_candidate(Path::new(root), publisher, description),
+        ["validate", root, out] => validate(root, "HEAD", out, &github::Github),
+        ["validate", root, out, commit] => validate(root, commit, out, &github::Github),
+        ["references", commit, out] => references::extract(commit, Path::new(out)),
         _ => bail!(USAGE),
     }
 }
+
+fn print_candidate(root: &Path, publisher: &str, description: &str) -> Result<()> {
+    print!("{}", catalog::candidate::generate(root, publisher, description)?);
+    Ok(())
+}
+
 fn validate(root: &str, commit: &str, out: &str, releases: &impl github::Source) -> Result<()> {
     fs::write(out, catalog::build(Path::new(root), commit, releases)?)?;
     Ok(())
