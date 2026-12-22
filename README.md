@@ -1,8 +1,24 @@
-# Yori Extensions registry
+# Yori plugins
 
-Submit reviewed references to public native Rust extensions here. Each
-extension lives in its own repository. This registry has no published
-Notebook release. The [draft](drafts/README.md) is excluded from discovery.
+Browse Yori panel plugins here. Each plugin name links to its own
+repository for source code, documentation and releases.
+
+## Official plugins
+
+| Plugin | What it does | Availability |
+| --- | --- | --- |
+| [Notebook](https://github.com/yori-project/yori-notebook-plugin) | Search notes and organise the same notes as cards on a Kanban board. | In development · Unreleased |
+
+## Community plugins
+
+No community plugins are listed yet. [Submit your plugin](CONTRIBUTING.md)
+to link your repository here and request a listing in Yori.
+
+## How listings work
+
+Yori’s in-app catalogue uses reviewed release references. A source link
+here does not make a plugin installable. Notebook’s [draft](drafts/README.md)
+stays out of the catalogue until a release is reviewed.
 
 - **Official** means maintained by Yori. It does not imply release approval.
 - **Community** identifies a contributed listing. **Approved** applies to a
