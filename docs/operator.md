@@ -100,8 +100,10 @@ prior directory. Only then does it sign, write the pair and rename the
 pending directory. Never sign two branches from copied checkpoints. Never
 remove the reservation to retry. Preserve the authoritative copy and
 recover the staged files if interrupted. The run summary retains the
-public envelope in base64 as a second copy. Only use a recovered envelope
-with a catalog matching its signed digest. If a signature may exist and
+public envelope in base64 as a second copy. A new catalog is archived
+before signing. For reuse, keep the previously verified catalog. Only
+use a recovered envelope after signature verification with a catalog
+matching its signed digest. If a signature may exist and
 cannot be recovered, keep the reservation and stop issuance under that
 authority. Never reuse its generation. Authority replacement requires
 separate review and must retain all blocks.
@@ -121,7 +123,8 @@ validity interval, catalog hash and catalog contents. It reports the
 generation and both SHA-256 hashes. A valid pair can still be
 old. Compare the previous pair to the independent protected checkpoint
 and require exactly one generation of advancement. To migrate an earlier
-timed policy, first update readers. Use **publish** with **reuse** and
+timed policy, first update readers. Older apps cannot read the new
+record, including when cached. Use **publish** with **reuse** and
 no fingerprint. This works even if the trusted checkpoint has expired.
 Require an explicit null expiry, identical catalog bytes and identical
 approvals and blocks. An unchanged successor is refused after migration.

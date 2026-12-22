@@ -38,6 +38,20 @@ fn read(root: &Path, name: &str) -> Value {
     let signed: Value = serde_json::from_slice(&fs::read(root.join(name).join("approvals.json")).unwrap()).unwrap();
     serde_json::from_str(signed["payload"].as_str().unwrap()).unwrap()
 }
+fn replace_first_policy(root: &Path, policy: Value) {
+    let file = root.join("first/approvals.json");
+    let mut envelope: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let payload = policy.to_string();
+    envelope["signature"] = json!(key().sign(format!("yori-panel-approvals-v1\n{payload}").as_bytes()).as_ref());
+    envelope["payload"] = json!(payload);
+    fs::write(file, envelope.to_string()).unwrap();
+}
+
+fn block_sample(root: &Path, output: &str) -> bool {
+    let pin = publisher(root, Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap());
+    stage(root, "first", output, &["block", "release", &pin])
+}
+
 #[test]
 fn fingerprint_requires_a_verified_release() {
     with_initial_policy("fingerprint", |root| {
@@ -62,6 +76,21 @@ fn fingerprint_requires_a_verified_release() {
 }
 
 #[test]
+fn no_weekly_publication_or_implicit_unlimited_approval() {
+    with_initial_policy("on-change", |root| {
+        let policy = read(root, "first");
+        assert_eq!(policy.get("expires"), Some(&Value::Null));
+        assert!(!stage(root, "first", "unchanged", &[]));
+        assert!(!root.join("first/successor").exists());
+        let mut omitted = policy;
+        omitted.as_object_mut().unwrap().remove("expires");
+        replace_first_policy(root, omitted);
+        let authority: String = key().public_key().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        assert!(!verify(root, "first", &authority));
+    });
+}
+
+#[test]
 fn stage_and_reserve_a_single_successor() {
     let root = std::env::temp_dir().join(format!("registry-operator-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
@@ -72,17 +101,18 @@ fn stage_and_reserve_a_single_successor() {
     assert!(!stage(root, "first", "wrong", &["approve", "release", &"f".repeat(64)]));
     assert!(stage(root, "first", "second", &["approve", "release", &pin]));
     assert_eq!(read(root, "second")["approvals"], json!([pin]));
-    assert!(!stage(root, "first", "fork", &[]));
+    assert!(!stage(root, "first", "fork", &["block", "release", &pin]));
     assert!(stage(root, "second", "third", &["withdraw", &pin]));
     assert_eq!(read(root, "third")["approvals"], json!([]));
     assert!(stage(root, "third", "fourth", &["block", "release", &pin]));
     assert!(!stage(root, "fourth", "override", &["approve", "release", &pin]));
-    assert!(stage(root, "fourth", "fifth", &[]));
-    let last = read(root, "fifth");
-    assert_eq!(last["generation"], 5);
+    assert!(!stage(root, "fourth", "duplicate", &["block", "release", &pin]));
+    let last = read(root, "fourth");
+    assert_eq!(last["generation"], 4);
     assert!(last["blocked"].as_array().unwrap().contains(&json!(pin)));
-    fs::write(root.join("fifth/catalog.json"), "[] ").unwrap();
-    assert!(!stage(root, "fifth", "modified", &[]));
+    fs::write(root.join("fourth/catalog.json"), "[] ").unwrap();
+    let other = publisher(root, Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap());
+    assert!(!stage(root, "fourth", "modified", &["block", "release", &other]));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -110,19 +140,14 @@ fn clock_rejection_does_not_consume_the_successor() {
     with_initial_policy("clock", |root| {
         let file = root.join("first/approvals.json");
         let original = fs::read(&file).unwrap();
-        let mut envelope: Value = serde_json::from_slice(&original).unwrap();
         let mut policy = read(root, "first");
         let future = policy["issued"].as_u64().unwrap() + 86400;
         policy["issued"] = json!(future);
-        policy["expires"] = json!(future + 3600);
-        let payload = policy.to_string();
-        envelope["signature"] = json!(key().sign(format!("yori-panel-approvals-v1\n{payload}").as_bytes()).as_ref());
-        envelope["payload"] = json!(payload);
-        fs::write(&file, envelope.to_string()).unwrap();
-        assert!(!stage(root, "first", "second", &[]));
+        replace_first_policy(root, policy);
+        assert!(!block_sample(root, "second"));
         assert!(!root.join("first/successor").exists());
         fs::write(file, original).unwrap();
-        assert!(stage(root, "first", "second", &[]));
+        assert!(block_sample(root, "second"));
     });
 }
 
@@ -131,9 +156,9 @@ fn pending_output_conflicts_are_rejected_before_reservation() {
     with_initial_policy("pending", |root| {
         fs::create_dir(root.join("gen.2.pending")).unwrap();
         fs::create_dir(root.join("gen.pending")).unwrap();
-        assert!(!stage(root, "first", "gen.2", &[]));
+        assert!(!block_sample(root, "gen.2"));
         assert!(!root.join("first/successor").exists());
-        assert!(stage(root, "first", "gen.3", &[]));
+        assert!(block_sample(root, "gen.3"));
         assert!(root.join("gen.2.pending").exists());
         assert!(root.join("gen.pending").exists());
     });
@@ -159,23 +184,20 @@ fn offline_review_requires_a_matching_public_key_and_authentic_pair() {
         fs::write(root.join("first/catalog.json"), "[] ").unwrap();
         assert!(!verify(root, "first", &authority));
         fs::write(root.join("first/catalog.json"), "[]").unwrap();
-        let path = root.join("first/approvals.json");
-        let mut envelope: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let mut payload = read(root, "first");
         payload["expires"] = json!(2);
         payload["issued"] = json!(1);
-        let text = payload.to_string();
-        envelope["signature"] = json!(key().sign(format!("yori-panel-approvals-v1\n{text}").as_bytes()).as_ref());
-        envelope["payload"] = json!(text);
-        fs::write(&path, envelope.to_string()).unwrap();
+        replace_first_policy(root, payload);
         assert!(!verify(root, "first", &authority));
-        assert!(stage(root, "first", "renewed", &[]));
-        assert!(verify(root, "renewed", &authority));
-        let current = root.join("renewed/approvals.json");
+        assert!(stage(root, "first", "migrated", &[]));
+        assert!(verify(root, "migrated", &authority));
+        assert_eq!(read(root, "migrated").get("expires"), Some(&Value::Null));
+        assert!(!stage(root, "migrated", "unchanged", &[]));
+        let current = root.join("migrated/approvals.json");
         let mut envelope: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
         envelope["signature"][0] = json!(envelope["signature"][0].as_u64().unwrap() ^ 1);
         fs::write(current, envelope.to_string()).unwrap();
-        assert!(!verify(root, "renewed", &authority));
+        assert!(!verify(root, "migrated", &authority));
     });
 }
 

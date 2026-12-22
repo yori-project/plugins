@@ -4,13 +4,13 @@ on:
     inputs:
       operation:
         type: choice
-        options: [renew, approve, withdraw, block, initialise]
+        options: [publish, approve, withdraw, block, initialise]
         required: true
       fingerprint:
         description: Exact release fingerprint for a decision
         type: string
       reuse:
-        description: Reuse previous authenticated catalog for emergency response
+        description: Keep the authenticated catalogue unchanged for a decision or migration
         type: boolean
         default: false
 permissions:
@@ -52,7 +52,7 @@ jobs:
           [[ "$CHECKPOINT" =~ ^[0-9a-f]{64}$ ]]
           [[ "$RESERVATION" == "$GITHUB_RUN_ID/$GITHUB_SHA/$CHECKPOINT/$DECISION/$PIN/$REUSE" ]]
           case "$DECISION" in
-            renew) [[ -z "$PIN" ]] ;;
+            publish) [[ -z "$PIN" ]] ;;
             approve|withdraw|block) [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] ;;
             *) exit 1 ;;
           esac
@@ -68,6 +68,14 @@ jobs:
       - name: Generate public catalog
         if: ${{ !inputs.reuse }}
         run: target/debug/registry validate . "$RUNNER_TEMP/catalog.json"
+      - name: Preserve the exact public catalog before signing
+        if: ${{ !inputs.reuse }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalog-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/catalog.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Match previous generation against protected checkpoint
         if: inputs.operation != 'initialise'
         env:
@@ -97,7 +105,7 @@ jobs:
           if [[ "$OPERATION" == initialise ]]; then
             printf '[]' | cmp - "$catalog"
             previous=init
-          elif [[ "$OPERATION" != renew ]]; then
+          elif [[ "$OPERATION" != publish ]]; then
             if [[ "$OPERATION" == withdraw ]]; then
               args=(withdraw "$PIN")
             else
@@ -111,15 +119,11 @@ jobs:
       - name: Verify the staged pair using the protected public key
         env:
           AUTHORITY: ${{ vars.REGISTRY_PUBLIC_KEY_HEX }}
-          OPERATION: ${{ inputs.operation }}
         run: |
+          # Retain signed bytes for recovery. Only verified pairs may be published.
+          base64 -w0 "$RUNNER_TEMP/pair/approvals.json" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
           target/debug/registry verify "$RUNNER_TEMP/pair" "$AUTHORITY"
-          # The initial catalogue is exactly []. Preserve the public signature
-          # separately so an interrupted artifact upload can be recovered.
-          if [[ "$OPERATION" == initialise ]]; then
-            base64 -w0 "$RUNNER_TEMP/pair/approvals.json" >> "$GITHUB_STEP_SUMMARY"
-            echo >> "$GITHUB_STEP_SUMMARY"
-          fi
       - name: Stage only the two public files for publication review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
