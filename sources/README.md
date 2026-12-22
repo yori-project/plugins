@@ -17,8 +17,10 @@ git -C sources/notebook log -1 --oneline
 Use a public HTTPS GitHub repository and a reviewed commit. Add it at
 `sources/<plugin-id>` with `git submodule add`, check out the reviewed
 commit in that folder and stage the folder and `.gitmodules`. Link the
-repository and pinned source from the directory. When updating, review
-the change from the previous pin and check the release build's commit.
+repository and pinned source from the directory. Use the full GitHub
+commit URL for the pin. Relative links to submodules return a missing
+page on GitHub. When updating, review the change from the previous pin,
+update the link and check the release build's commit.
 
 The registry validator and signing jobs leave submodules uninitialised.
 Source review grants no permissions. Installation requires a separate
