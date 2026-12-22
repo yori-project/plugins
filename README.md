@@ -24,6 +24,8 @@ review its release and permissions. Yori fetches the signed package
 identified by the catalogue. It never executes a Git checkout.
 Discover uses the published signed catalogue. A merged reference appears
 there only after a maintainer publishes the next catalogue generation.
+Publish when listings or decisions change. There is no weekly renewal.
+Offline clients may miss new blocks until the next successful refresh.
 
 - **Official** means maintained by Yori. It does not imply release approval.
 - **Community** identifies a contributed listing. **Approved** applies to a

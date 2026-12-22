@@ -15,13 +15,15 @@ use std::{
     path::Path,
 };
 use zeroize::Zeroizing;
-const WEEK: u64 = 604800;
-#[derive(Serialize, Deserialize, Default)]
+const MAX_LEGACY_LIFETIME: u64 = 7 * 24 * 60 * 60;
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub generation: u64,
     pub issued: u64,
-    pub expires: u64,
+    // Missing must fail. Only a signed null means valid until replaced.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub expires: Option<u64>,
     pub approvals: Vec<String>,
     pub blocked: Vec<String>,
     pub catalog: String,
@@ -83,12 +85,10 @@ impl Policy {
         let signed = Envelope::verify(bytes, POLICY)?;
         ensure!(public_hex(&signed.key) == authority, "different authority");
         let list: Self = serde_json::from_str(&signed.payload)?;
-        ensure!(
-            list.generation > 0
-                && list.expires.checked_sub(list.issued).is_some_and(|n| (1..=WEEK).contains(&n))
-                && pin(&list.catalog),
-            "invalid policy"
-        );
+        ensure!(list.generation > 0 && pin(&list.catalog), "invalid policy");
+        if let Some(deadline) = list.expires {
+            ensure!((1..=MAX_LEGACY_LIFETIME).contains(&deadline.saturating_sub(list.issued)), "invalid legacy expiry");
+        }
         for set in [&list.approvals, &list.blocked] {
             ensure!(set.iter().all(|s| pin(s)) && set.windows(2).all(|w| w[0] < w[1]), "bad decisions");
         }
@@ -99,9 +99,15 @@ impl Policy {
         ensure!(now >= self.issued, "clock moved backwards");
         self.catalog = hash(bytes);
         self.issued = now;
-        self.expires = now.checked_add(WEEK).ok_or_else(|| anyhow::anyhow!("invalid clock"))?;
+        self.expires = None;
         self.generation = self.generation.checked_add(1).ok_or_else(|| anyhow::anyhow!("generation overflow"))?;
         Ok(())
+    }
+    fn changes(&self, previous: &Self) -> bool {
+        self.expires != previous.expires
+            || self.catalog != previous.catalog
+            || self.approvals != previous.approvals
+            || self.blocked != previous.blocked
     }
     pub fn sign(&self, key: &Ed25519KeyPair) -> Result<Vec<u8>> {
         let bytes = Envelope::sign(key, serde_json::to_string(self)?, POLICY)?;
@@ -132,7 +138,7 @@ pub fn verify(pair: &Path, authority: &str) -> Result<()> {
     let envelope = read(&pair.join("approvals.json"), LIMIT)?;
     let policy = Policy::open(&envelope, authority)?;
     let now = now()?;
-    ensure!((policy.issued..policy.expires).contains(&now), "policy outside validity period");
+    ensure!(now >= policy.issued && policy.expires.is_none_or(|end| now < end), "policy outside validity period");
     let catalog = policy.bound_catalog(pair)?;
     policy.check_publishers(&catalog, authority)?;
     println!("verified generation {} · approvals {} · catalog {}", policy.generation, hash(&envelope), policy.catalog);
@@ -141,11 +147,13 @@ pub fn verify(pair: &Path, authority: &str) -> Result<()> {
 pub fn stage(previous: &str, input: &str, out: &Path, authority: &str, operation: &[String]) -> Result<()> {
     let key = signing_key(authority)?;
     let now = now()?;
-    let (mut policy, bytes) = prepare_generation(previous, input, authority)?;
+    let (current, bytes) = prepare_generation(previous, input, authority)?;
+    let mut policy = current.clone();
     ensure!(previous != "init" || operation.is_empty(), "initialize without decisions");
     policy.decide(operation, authority, now)?;
     policy.check_publishers(&bytes, authority)?;
     policy.advance(now, &bytes)?;
+    ensure!(policy.changes(&current), "catalog and decisions are unchanged");
     publish_pair(out, &bytes, || {
         if previous == "init" {
             reserve(Path::new("."), &format!("bootstrap-{authority}"), out)?;
