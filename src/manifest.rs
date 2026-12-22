@@ -8,7 +8,7 @@ pub type Grants = BTreeSet<Scope>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
-    /// Encrypted snapshots for this publisher and repository.
+    /// What the panel saves, kept on the device for this panel only.
     Storage,
     /// A single read-only project label.
     Project,

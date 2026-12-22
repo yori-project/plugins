@@ -67,6 +67,36 @@ fn an_idle_build_is_stopped_with_what_it_started() {
     assert!(why.contains("longer than 1 seconds"), "{why}");
 }
 
+/// What a terminal does on Ctrl-C: signal the whole foreground group.
+#[test]
+#[ignore = "run just builder-check"]
+fn an_interrupt_stops_the_build() {
+    use std::os::unix::process::CommandExt;
+    let mark = format!("sandbox-interrupt-{}", std::process::id());
+    let source = std::env::temp_dir().join(&mark);
+    std::fs::create_dir(&source).unwrap();
+    // The build is never first in its group: the catalogue's own program is.
+    let mut leader = Command::new("/usr/bin/sleep").arg("600").process_group(0).spawn().unwrap();
+    let group = leader.id();
+    let mut command = Sandbox::new(&source, limits()).expect(NEEDS).command(Network::Denied);
+    command
+        .args(["/usr/bin/sh", "-euc", "echo started; sleep 600"])
+        .stdout(Stdio::piped())
+        .process_group(group.cast_signed());
+    let mut child = command.spawn().unwrap();
+    child.stdout.take().unwrap().read_exact(&mut [0; 8]).unwrap();
+    assert!(Command::new("/usr/bin/kill").args(["-INT", "--", &format!("-{group}")]).status().unwrap().success());
+    let interrupted = Instant::now();
+    leader.wait().unwrap();
+    child.wait().unwrap();
+    while running(&mark) && interrupted.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let left = running(&mark);
+    std::fs::remove_dir(&source).unwrap();
+    assert!(!left && interrupted.elapsed() < Duration::from_secs(5));
+}
+
 #[test]
 #[ignore = "run just builder-check"]
 fn no_writable_folder_outgrows_its_limit() {

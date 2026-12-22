@@ -119,7 +119,8 @@ impl<'a> Sandbox<'a> {
         command.args(["--user", "--scope", "--quiet", "--collect", "-p", "MemorySwapMax=0"]);
         command.args(["-p", &format!("MemoryMax={memory}"), "-p", &format!("TasksMax={tasks}"), "--"]);
         command.args(["/usr/bin/sh", "-c", BOUNDED, "sh", &memory.to_string(), &tasks.to_string()]);
-        command.args(["/usr/bin/timeout", "--kill-after=5", &seconds.to_string()]);
+        // In the terminal's own group, or an interrupt would leave the build running.
+        command.args(["/usr/bin/timeout", "--foreground", "--kill-after=5", &seconds.to_string()]);
         command.args(["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session"]);
         command.args(["--clearenv", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr"]);
         for name in ["bin", "lib", "lib64"] {

@@ -1,5 +1,6 @@
 //! Build a portable plugin from its pinned source, away from every key.
 //! Validation and signing never call this.
+mod dependencies;
 mod export;
 mod sandbox;
 use crate::{
@@ -12,7 +13,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use sandbox::{Limits, Network, Sandbox};
-use serde::Deserialize;
 use std::{
     fs::{self, File},
     io::Write,
@@ -21,8 +21,6 @@ use std::{
     process::Stdio,
 };
 
-const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
-const LOCK_LIMIT: usize = 1024 * 1024;
 const DOWNLOAD_LIMIT: u64 = 512 * 1024 * 1024;
 
 /// Fail unless the pin for `id` in this catalogue commit is what its source
@@ -99,7 +97,7 @@ impl Workspace {
         let source = self.root.join("source");
         fs::create_dir(&source)?;
         export::commit(repo, commit, &source)?;
-        check_dependencies(&read(&source.join("Cargo.lock"), LOCK_LIMIT).context("a committed Cargo.lock")?)?;
+        dependencies::check(&source)?;
         let sandbox = Sandbox::new(&source, Limits::BUILD)?;
         let archive = self.root.join("dependencies.tar");
         println!("downloading dependencies");
@@ -139,35 +137,3 @@ impl Drop for Workspace {
         }
     }
 }
-
-#[derive(Deserialize)]
-struct Lock {
-    #[serde(default)]
-    package: Vec<Locked>,
-    /// Patches nothing uses. Cargo would still contact their source.
-    patch: Option<toml::Table>,
-}
-#[derive(Deserialize)]
-struct Locked {
-    name: String,
-    source: Option<String>,
-    checksum: Option<String>,
-}
-
-/// Path dependencies have no source. Outside the export they do not exist
-/// in the sandbox.
-fn check_dependencies(lock: &[u8]) -> Result<()> {
-    let lock: Lock = toml::from_str(std::str::from_utf8(lock)?)?;
-    ensure!(lock.patch.is_none(), "Cargo.lock holds an unused patch");
-    for package in lock.package {
-        let trusted = match &package.source {
-            None => true,
-            Some(source) => source == CRATES_IO && package.checksum.is_some(),
-        };
-        ensure!(trusted, "{} is not a checksummed crates.io dependency", package.name);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests;

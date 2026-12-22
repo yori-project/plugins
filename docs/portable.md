@@ -25,9 +25,9 @@ machine is fine. Cargo mixes the build machine's type into the module, so
 a Mac produces a working module with a different digest.
 
 1. [Write the panel](write-a-panel.md). Commit
-   `Cargo.lock`. Use only crates.io dependencies and crates inside your
-   repository, one program in the root package, no `.cargo` folder and no
-   links or submodules.
+   `Cargo.lock`. Every `Cargo.toml` may name only crates.io dependencies
+   and crates inside your repository. Keep one program in the root package,
+   no `.cargo` folder and no links or submodules.
 2. In a checkout of this repository run `rustup target add wasm32-wasip1`,
    then build your commit. The output folder must not exist yet.
 
