@@ -5,7 +5,9 @@ independent of the listing. Review the publisher key, repository control,
 Apple team, platform signature, notarisation, source, reproducible binary
 digest, requested permissions and refusal behavior before approving.
 Review the rendered README, images and release notes. Never run software
-from a submission on the signing runner. An unlisted release can be
+from a submission on the signing runner. Approve a portable release only
+after its source was read and [reproduced](portable.md#review-a-portable-plugin)
+at the exact digest, on a machine without the signing key. An unlisted release can be
 approved or blocked with its public signed manifest and fingerprint.
 
 ## Initial setup

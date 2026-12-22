@@ -1,93 +1,111 @@
-# Stage a portable panel locally
+# Portable panels
 
-[Gate M10f](gates/M10f.md) · T10f.10 · 22 December 2026
+[Gate M10f](gates/M10f.md) · T10f.11
 
-Try a submodule-based review of a single plugin. Each run creates its own
-disposable publisher and catalogue keys. No private key is written to
-disk. No command in the validator builds submitted code, downloads a Git
-dependency or publishes a release. Production validation rejects the
-portable manifest.
+A portable panel is one Rust program compiled to Wasm. The same file runs
+on Mac and Linux inside Yori's own runner and sandbox, so its author
+needs no Apple account, signature or notarisation. The author signs the
+release description with their own key. Yori's maintainers review the
+source and decide on approval separately.
 
-## Review a source or update it
+| Step | Who | Where |
+| --- | --- | --- |
+| Build and sign the release | Author | Their own machine |
+| Validate the listing | Automatic check | Reads public files, builds nothing |
+| Read and reproduce the source | Maintainer | A machine with no credentials |
+| Approve, withdraw or block | Maintainer | The protected signing environment |
 
-1. Follow the [source guide](../sources/README.md) to register
-   `sources/<id>` with a public HTTPS GitHub URL ending in `.git`. Keep
-   the submodule name equal to the path. For an update, review the diff
-   from the last pin and move the gitlink to the reviewed commit.
-2. Review the source, lockfile, build scripts, permissions and preview.
-   Use the version from the root Cargo package. Require a new version
-   for changes. Check the first numbered screenshot, README and release
-   notes under `release/` at that commit.
-3. Reproduce the module in a clean, isolated builder with no credentials.
-   Keep this separate from signing. Cargo can execute build scripts and
-   procedural macros even when building for Wasm.
-4. Commit the submodule pointer and
-   [review record](../drafts/notebook/portable.toml) together under
-   `drafts/<id>/portable.toml`. Record the canonical repository without
-   the `.git` suffix, full commit, version with a leading v, SHA-256 and
-   permissions. Only maintainers assign official status. Review any
-   changes to the publisher and permissions before accepting an update.
+A passing validation shows only that the publisher claims a source. The
+reproduction shows that the module came from it.
 
-## Reproduce the Notebook example
+## Publish a portable plugin
 
-Start in the catalogue root with the reviewed submodule initialised.
-Use Rust 1.99.1 with the wasm32-wasip1 standard library installed and
-locked dependencies cached. The plugin has its own workspace and API
-crate. Export the entire commit, then invoke Cargo inside the export.
-Run only after source review on a disposable builder.
+You need x86-64 Linux with Bubblewrap for the final build. A virtual
+machine is fine. Cargo mixes the build machine's type into the module, so
+a Mac produces a working module with a different digest.
+
+1. Write the panel with API 4. Notebook is the worked example. Commit
+   `Cargo.lock`. Use only crates.io dependencies and crates inside your
+   repository, one program in the root package, no `.cargo` folder and no
+   links or submodules.
+2. In a checkout of this repository run `rustup target add wasm32-wasip1`,
+   then build your commit. The output folder must not exist yet.
+
+   ```sh
+   cargo build --locked
+   target/debug/registry build ../my-plugin "$(git -C ../my-plugin rev-parse HEAD)" ../release
+   ```
+
+   This builds twice without a network, refuses builds that differ and
+   prints the digest of `panel-v4.wasm`.
+3. Create a publisher key once and back it up offline. Every update must
+   use it. With another key Yori treats the plugin as a different
+   publisher and refuses the update.
+4. Write `payload.json` with exactly these fields, then sign it with the
+   publisher tool described in the Yori app's panel release guide. Save
+   the result as `yori-panel-wasm32-wasip1.json`.
+
+   ```json
+   {"api":4,"id":"my-plugin","name":"My plugin",
+    "repository":"https://github.com/me/my-plugin","version":"v1.0.0",
+    "target":"wasm32-wasip1","asset":"panel-v4.wasm",
+    "source":"<full commit>","digest":"<sha256>","scopes":["storage"]}
+   ```
+5. Publish a GitHub release tagged with that version. Attach
+   `panel-v4.wasm`, the signed file, `README.md` and `screenshot-1.png`.
+   Put the release notes in the release body. The version must match the
+   root package in `Cargo.toml`. Never replace a published file.
+6. Generate your listing from a folder with the same files plus
+   `RELEASE-NOTES.md`.
+
+   ```sh
+   mkdir -p community/my-plugin
+   target/debug/registry candidate ../release "Me" "What it does" > community/my-plugin/plugin.toml
+   ```
+7. Add your source as a submodule at the released commit and commit both
+   together. Then open a pull request.
+
+   ```sh
+   git submodule add --name sources/my-plugin https://github.com/me/my-plugin.git sources/my-plugin
+   git -C sources/my-plugin checkout <full commit>
+   git add sources/my-plugin community/my-plugin
+   ```
+
+For an update repeat steps 2 and 4–7 with a higher version and the same
+key. People can also install a release by its GitHub URL without a
+listing, after an explicit warning.
+
+## Review a portable plugin
+
+1. Read the source at the pinned commit, or the diff from the last pin.
+   Include `Cargo.lock`, build scripts, procedural macros and the reason
+   for each permission.
+2. On x86-64 Linux with no credentials and no signing key, check out the
+   submodule and run `just reproduce <id>`. It takes the reference from
+   the committed catalogue and fails unless the source is that commit and
+   version and two isolated builds both match the pinned digest.
+3. Only after it passes, follow the [operator guide](operator.md) to
+   approve the exact fingerprint. Blocking never needs a reproduction.
+
+The builder reads raw Git objects, so the source's own Git settings
+cannot change what is built. It uses this repository's pinned Rust
+toolchain and ignores the plugin's. Submitted code runs only with no
+network, no home folder, no environment and a read-only source. Cargo's
+download step alone has a network, and no submitted code runs in it.
+
+## Rehearse in the test harness
+
+`registry portable-demo <id> <source> <module> <new folder>` makes a
+signed catalogue for the app's test harness from
+`drafts/<id>/portable.toml`. Its keys exist only for that run and are
+never written down, so no released app trusts it. For Notebook:
 
 ```sh
-work=$(mktemp -d)
-source_commit=$(git rev-parse HEAD:sources/notebook)
-mkdir "$work/first" "$work/second"
-git -C sources/notebook archive "$source_commit" | tar -xf - -C "$work/first"
-git -C sources/notebook archive "$source_commit" | tar -xf - -C "$work/second"
+git submodule update --init -- sources/notebook
+just reproduce notebook
+target/debug/registry portable-demo notebook sources/notebook target/reproduced/panel-v4.wasm target/fixture
 ```
 
-Run the following in each export, changing `first` to `second` for the
-second build. Remap the dependency cache and source directory so the
-module contains no builder-specific paths.
-
-```sh
-(
-  cd "$work/first" &&
-  CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(pwd -P)=/src" \
-    cargo build --locked --offline --release --target wasm32-wasip1
-)
-```
-
-Compare both files and confirm the independently reviewed digest.
-Supply only a regular module file to the offline staging command.
-Run it from the trusted catalogue checkout. The source argument can
-also be a standalone local Git clone containing the reviewed commit.
-
-```sh
-asset=target/wasm32-wasip1/release/yori-notebook-plugin.wasm
-cmp "$work/first/$asset" "$work/second/$asset"
-shasum -a 256 "$work/first/$asset"
-cargo run --offline --locked -- portable-demo notebook sources/notebook "$work/first/$asset" "$work/fixture"
-```
-
-## Review the handoff
-
-The command reads the catalogue HEAD once, checks the committed
-submodule path, URL, source revision and version, and verifies the
-prebuilt module header, length and digest. The digest records the
-reviewer's build result. The command itself cannot prove that the
-module came from source. Full Wasm validation belongs to the runtime.
-
-Use a fresh private output directory. Treat any partial pending
-directory as failed. Compare the printed checksums to the staged
-files before independently pinning `root.json` and `packages.json` in
-the harness. Install only in a disposable test home.
-
-- `panel-v4.wasm` is the guest for both platforms. Its signed manifest
-  binds the reviewed source, module, scopes and version.
-- `catalog.json` contains the signed release and preview metadata.
-- Test policy responses in sequence. `listed.json` lists the plugin
-  without approval, `approvals.json` approves the exact release, and
-  `blocked.json` blocks both its fingerprint and the module digest.
-
-Each invocation creates fresh identities. These fixtures cannot test
-publisher continuity across runs or grant access to native private data.
-The current rehearsal covers one plugin and its first screenshot.
+`listed.json`, `approvals.json` and `blocked.json` are the three policy
+answers to try in turn. Pin the printed checksums of `root.json` and
+`packages.json` when building the harness.

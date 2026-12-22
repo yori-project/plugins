@@ -31,7 +31,7 @@ pub struct Release {
     pub digest: String,
 }
 impl Policy {
-    fn decide(&mut self, operation: &[String], authority: &str) -> Result<()> {
+    pub fn decide(&mut self, operation: &[String], authority: &str) -> Result<()> {
         match operation {
             [] => Ok(()),
             [action, expected] if action == "withdraw" => self.withdraw(expected),

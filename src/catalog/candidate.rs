@@ -17,6 +17,8 @@ pub fn generate(root: &Path, publisher: &str, description: &str) -> Result<Strin
         screenshots: images.iter().map(|image| STANDARD.encode(image)).collect(),
     };
     validate(&serde_json::to_vec(&[&entry])?, TARGET)?;
+    let portable =
+        manifest.portable().then(|| Portable { source: manifest.revision.clone(), digest: manifest.digest.clone() });
     let reference = Reference {
         repository: manifest.repository,
         version: manifest.version,
@@ -26,12 +28,19 @@ pub fn generate(root: &Path, publisher: &str, description: &str) -> Result<Strin
         readme: hash(entry.readme.as_bytes()),
         notes: hash(entry.notes.as_bytes()),
         screenshots: images.iter().map(|image| hash(image)).collect(),
+        portable,
     };
     Ok(toml::to_string(&reference)?)
 }
 
 fn signed_executable(root: &Path) -> Result<(Envelope, manifest::Manifest)> {
-    let envelope = read(&root.join(format!("yori-panel-{TARGET}.json")), LIMIT)?;
+    let [native, portable] = [TARGET, PORTABLE_TARGET].map(|t| root.join(format!("yori-panel-{t}.json")));
+    let path = match (native.try_exists()?, portable.try_exists()?) {
+        (true, false) => native,
+        (false, true) => portable,
+        _ => anyhow::bail!("expected one signed manifest, native or portable"),
+    };
+    let envelope = read(&path, LIMIT)?;
     let (release, manifest) = Envelope::release(&envelope, TARGET)?;
     check_executable(&read(&root.join(&manifest.asset), MAX)?, &manifest)?;
     Ok((release, manifest))

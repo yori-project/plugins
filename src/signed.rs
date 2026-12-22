@@ -45,10 +45,12 @@ impl Envelope {
             .map_err(|_| anyhow::anyhow!("bad signature"))?;
         Ok(signed)
     }
-    pub fn release(bytes: &[u8], target: &str) -> Result<(Self, Manifest)> {
+    /// A signed portable release, or a native one for `native`.
+    pub fn release(bytes: &[u8], native: &str) -> Result<(Self, Manifest)> {
         let signed = Self::verify(bytes, RELEASE)?;
         let m: Manifest = serde_json::from_str(&signed.payload)?;
-        ensure!(m.valid(&m.repository) && pin(&m.digest) && m.target == target, "incompatible release");
+        ensure!(m.portable() || m.target == native, "incompatible release");
+        ensure!(m.valid(&m.repository) && pin(&m.digest), "invalid release");
         Ok((signed, m))
     }
     pub fn fingerprint(&self) -> String {

@@ -1,15 +1,17 @@
-//! Disposable catalogue experiment. Production release parsing remains native-only.
+//! A disposable catalogue for the app's test harness, signed with keys that
+//! live only for one run.
 mod review;
-use super::{Entry, LIMIT, MAX, NOTES_LIMIT, README_LIMIT, STANDARD};
+use super::{Entry, LIMIT, MAX, NOTES_LIMIT, README_LIMIT, STANDARD, check_module};
 use crate::{
-    manifest::API,
+    manifest::{API, PORTABLE_ASSET, PORTABLE_TARGET},
     policy::{Policy, Release},
     read,
     signed::{Envelope, hash},
+    source::blob,
 };
 use anyhow::{Result, ensure};
 use base64::Engine;
-use review::{Review, blob};
+pub use review::Review;
 use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
@@ -22,13 +24,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const ASSET: &str = "panel-v4.wasm";
-const TARGET: &str = "wasm32-wasip1";
-const MAX_MODULE: usize = MAX - size_of::<u32>();
-
 pub fn stage(id: &str, repo: &str, module: &Path, out: &Path) -> Result<()> {
-    let bytes = read(module, MAX_MODULE)?;
-    ensure!(bytes.starts_with(b"\0asm\x01\0\0\0"), "expected Wasm module");
+    let bytes = read(module, MAX)?;
+    check_module(&bytes)?;
     let review = Review::load(id, repo, &bytes)?;
     let entry = preview(id, repo, &review)?;
     let files = fixture(&entry, review.digest)?;
@@ -40,7 +38,7 @@ pub fn stage(id: &str, repo: &str, module: &Path, out: &Path) -> Result<()> {
 fn preview(id: &str, repo: &str, review: &Review) -> Result<Entry> {
     let payload = json!({
         "api":API,"id":id,"name":review.name,"repository":review.repository,
-        "version":review.version,"target":TARGET,"asset":ASSET,"scopes":review.scopes,
+        "version":review.version,"target":PORTABLE_TARGET,"asset":PORTABLE_ASSET,"scopes":review.scopes,
         "source":review.source,"digest":review.digest,
     });
     let file = |path, limit| blob(repo, &review.source, path, limit);
@@ -100,7 +98,7 @@ fn write(out: &Path, files: &[(&str, Vec<u8>)], module: &[u8]) -> Result<()> {
     ensure!(!out.try_exists()?, "choose a new output directory");
     let pending = out.with_added_extension("pending");
     fs::create_dir(&pending)?;
-    for (name, bytes) in files.iter().map(|(name, b)| (*name, b.as_slice())).chain([(ASSET, module)]) {
+    for (name, bytes) in files.iter().map(|(name, b)| (*name, b.as_slice())).chain([(PORTABLE_ASSET, module)]) {
         let mut file = fs::File::create_new(pending.join(name))?;
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -115,3 +113,6 @@ fn commit_directory(pending: &Path, out: &Path) -> Result<()> {
     fs::File::open(out.join(".."))?.sync_all()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

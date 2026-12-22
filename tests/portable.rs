@@ -148,14 +148,13 @@ fn the_reviewed_commit_supplies_the_preview_and_three_distinct_policy_decisions(
     }
     let key: Vec<u8> = serde_json::from_value(authority["key"].clone()).unwrap();
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-    assert!(
-        !Command::new(env!("CARGO_BIN_EXE_registry"))
-            .current_dir(&f.dir)
-            .args(["verify", "staged", &hex])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let trusted_by = |authority: &str| {
+        let mut verify = Command::new(env!("CARGO_BIN_EXE_registry"));
+        verify.current_dir(&f.dir).args(["verify", "staged", authority]).status().unwrap().success()
+    };
+    // `verify` reads the approved response, and only for the key that signed it.
+    assert!(trusted_by(&hex));
+    assert!(!trusted_by(&"ab".repeat(32)));
 }
 
 #[test]
@@ -205,4 +204,28 @@ fn replacement_refs_cannot_change_the_reviewed_source() {
     assert_eq!(git(&repo, &["show", &format!("{}:release/README.md", f.source)]), "Substituted preview");
     assert!(f.stage("staged"));
     assert_eq!(json_file(&f.dir.join("staged"), "catalog.json")[0]["readme"], "Reviewed preview");
+}
+
+#[test]
+fn a_listing_must_name_the_submodule_of_the_commit_under_review() {
+    let f = Fixture::new("listing");
+    let folder = f.dir.join("community/planner");
+    fs::create_dir_all(&folder).unwrap();
+    let pin = "c".repeat(64);
+    let listing = format!(
+        "repository = '{SOURCE}'\nversion = 'v1.2.3'\nfingerprint = '{pin}'\npublisher = 'Example'\n\
+         description = 'Plan'\nreadme = '{pin}'\nnotes = '{pin}'\nscreenshots = ['{pin}']\n\
+         [portable]\nsource = '{}'\ndigest = '{pin}'\n",
+        "1".repeat(40)
+    );
+    fs::write(folder.join("plugin.toml"), listing).unwrap();
+    for commit in ["HEAD", &git(&f.dir, &["rev-parse", "HEAD"])] {
+        let output = Command::new(env!("CARGO_BIN_EXE_registry"))
+            .current_dir(&f.dir)
+            .args(["validate", ".", "catalog.json", commit])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("wrong submodule pin"));
+    }
 }

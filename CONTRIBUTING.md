@@ -1,4 +1,11 @@
-# Submit a native extension
+# Submit an extension
+
+Most plugins should be [portable](docs/portable.md): one Rust module for
+Mac and Linux with no Apple signing. Follow that guide from start to
+finish. The rest of this page covers native Apple silicon releases, and
+its limits on text, images and listings apply to both.
+
+## Native releases
 
 Prepare a public, stable GitHub release in your own repository. Use a
 canonical tag such as `v1.2.3`, with three decimal u32 components and no

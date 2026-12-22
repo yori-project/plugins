@@ -2,8 +2,10 @@ pub mod candidate;
 pub mod portable;
 use crate::{
     github::Source,
-    manifest, read,
+    manifest::{self, PORTABLE_TARGET},
+    read,
     signed::{Envelope, LIMIT, hash, pin},
+    source::{self, Pin},
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -29,6 +31,16 @@ struct Reference {
     readme: String,
     notes: String,
     screenshots: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    portable: Option<Portable>,
+}
+/// What the publisher claims a portable module was built from. Only
+/// `reproduce` shows that it was.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Portable {
+    source: String,
+    digest: String,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,7 +69,9 @@ struct Asset {
     digest: Option<String>,
 }
 
-pub fn build(root: &Path, source: &impl Source) -> Result<Vec<u8>> {
+/// Resolve every reference in `root`. Portable ones are checked against the
+/// submodules of `commit`, in the repository this runs in.
+pub fn build(root: &Path, commit: &str, source: &impl Source) -> Result<Vec<u8>> {
     ensure!(root.symlink_metadata()?.is_dir(), "expected a registry directory");
     let mut entries = BTreeMap::new();
     let mut total = 0;
@@ -75,6 +89,7 @@ pub fn build(root: &Path, source: &impl Source) -> Result<Vec<u8>> {
             ensure!(fs::read_dir(&path)?.count() == 1, "only plugin.toml allowed");
             let bytes = read(&path.join("plugin.toml"), 4096)?;
             let reference: Reference = toml::from_str(std::str::from_utf8(&bytes)?)?;
+            reference.check_submodule(&id, commit)?;
             let entry = reference.resolve(&id, kind == "official", source)?;
             total += serde_json::to_vec(&entry)?.len();
             ensure!(total <= MAX && entries.insert(id, entry).is_none(), "catalog limit or duplicate id");
@@ -155,6 +170,21 @@ impl Reference {
             screenshots,
         })
     }
+    fn pin(&self) -> Result<Pin> {
+        let portable = self.portable.as_ref().context("not a portable plugin")?;
+        Ok(Pin {
+            repository: self.repository.clone(),
+            version: self.version.clone(),
+            commit: portable.source.clone(),
+            digest: portable.digest.clone(),
+        })
+    }
+    fn check_submodule(&self, id: &str, commit: &str) -> Result<()> {
+        if self.portable.is_some() {
+            self.pin()?.check_link(id, &source::resolve(commit)?)?;
+        }
+        Ok(())
+    }
     fn fetch_release(&self, source: &impl Source) -> Result<Release> {
         ensure!(manifest::repository(&self.repository) && manifest::version(&self.version), "invalid reference");
         ensure!(pin(&self.fingerprint) && SCREENSHOTS.contains(&self.screenshots.len()), "missing pins");
@@ -165,19 +195,32 @@ impl Reference {
     }
     fn verify_binary(&self, id: &str, tag: &Release, source: &impl Source) -> Result<Envelope> {
         let asset = |name: &str, max| tag.asset(source, &self.repository, name, max);
-        let bytes = asset(&format!("yori-panel-{}.json", source.target()), LIMIT)?;
+        let target = if self.portable.is_some() { PORTABLE_TARGET } else { source.target() };
+        let bytes = asset(&format!("yori-panel-{target}.json"), LIMIT)?;
         let (release, m) = Envelope::release(&bytes, source.target())?;
         ensure!(release.fingerprint() == self.fingerprint && m.id == id, "wrong release identity");
         ensure!(m.repository == self.repository && m.version == self.version, "wrong release source");
+        ensure!(m.target == target, "wrong release type");
+        if let Some(portable) = &self.portable {
+            ensure!(m.revision == portable.source && m.digest == portable.digest, "release differs from its reference");
+        }
         check_executable(&asset(&m.asset, MAX)?, &m)?;
         Ok(release)
     }
 }
 fn check_executable(executable: &[u8], manifest: &manifest::Manifest) -> Result<()> {
     ensure!(hash(executable) == manifest.digest, "executable mismatch");
+    if manifest.portable() {
+        check_module(executable)?;
+    }
     if manifest.target == crate::github::TARGET {
         crate::macho::validate(executable)?;
     }
+    Ok(())
+}
+/// The size and header the app accepts. The runner validates the rest.
+pub fn check_module(bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() <= MAX - size_of::<u32>() && bytes.starts_with(b"\0asm\x01\0\0\0"), "expected Wasm module");
     Ok(())
 }
 impl Release {
@@ -217,6 +260,19 @@ fn png(bytes: &[u8], remaining: &mut usize) -> Result<()> {
     }
     reader.finish()?;
     Ok(())
+}
+
+/// The pin a committed listing or draft holds for `id`.
+pub fn pin_for(id: &str) -> Result<Pin> {
+    ensure!(manifest::segment(id), "invalid id");
+    let tree = source::resolve("HEAD")?;
+    for kind in ["official", "community"] {
+        if let Ok(bytes) = source::blob(".", &tree, &format!("{kind}/{id}/plugin.toml"), 4096) {
+            let reference: Reference = toml::from_str(std::str::from_utf8(&bytes)?)?;
+            return reference.pin();
+        }
+    }
+    Ok(portable::Review::read(id, &tree)?.pin())
 }
 
 #[cfg(test)]

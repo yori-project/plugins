@@ -65,12 +65,12 @@ screenshots = ["{}"]
             ("screenshot-1.png".into(), image),
         ]),
     };
-    let catalog = catalog::build(root, &source)?;
+    let catalog = catalog::build(root, "HEAD", &source)?;
     assert_eq!(catalog::validate(&catalog, github::TARGET).is_ok(), target == github::TARGET);
     for name in source.assets.clone().keys() {
         let saved = source.assets[name].clone();
         source.assets.get_mut(name).unwrap()[0] ^= 1;
-        assert!(catalog::build(root, &source).is_err());
+        assert!(catalog::build(root, "HEAD", &source).is_err());
         source.assets.insert(name.clone(), saved);
     }
     Ok((catalog, Release { fingerprint, digest: m.digest }))

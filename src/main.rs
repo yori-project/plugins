@@ -5,7 +5,9 @@ mod macho;
 mod manifest;
 mod policy;
 mod references;
+mod reproduce;
 mod signed;
+mod source;
 #[cfg(test)]
 mod tests;
 
@@ -26,18 +28,21 @@ fn main() -> Result<()> {
         }
         ("verify", [pair, authority]) => policy::verify(Path::new(pair), authority),
         ("references", [commit, out]) => references::extract(commit, Path::new(out)),
-        ("validate", [root, out]) => {
-            let bytes = catalog::build(Path::new(root), &github::Github)?;
-            fs::write(out, bytes)?;
-            Ok(())
-        }
+        ("validate", [root, out]) => validate(root, "HEAD", out),
+        ("validate", [root, out, commit]) => validate(root, commit, out),
+        ("build", [source, commit, out]) => reproduce::build(source, commit, Path::new(out)).map(drop),
+        ("reproduce", [id, source, out]) => reproduce::check(id, source, Path::new(out)),
         ("stage", [previous, catalog, out, authority, operation @ ..]) => {
             policy::stage(previous, catalog, Path::new(out), authority, operation)
         }
         _ => bail!(
-            "expected portable-demo ID SOURCE MODULE OUTPUT, candidate DIRECTORY PUBLISHER DESCRIPTION, references SHA DIRECTORY, validate ROOT CATALOG, verify PAIR PUBLIC_KEY or stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [ACTION MANIFEST PIN]"
+            "expected portable-demo ID SOURCE MODULE OUTPUT, candidate DIRECTORY PUBLISHER DESCRIPTION, references SHA DIRECTORY, validate ROOT CATALOG [COMMIT], build SOURCE COMMIT DIRECTORY, reproduce ID SOURCE DIRECTORY, verify PAIR PUBLIC_KEY or stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [ACTION MANIFEST PIN]"
         ),
     }
+}
+fn validate(root: &str, commit: &str, out: &str) -> Result<()> {
+    fs::write(out, catalog::build(Path::new(root), commit, &github::Github)?)?;
+    Ok(())
 }
 fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
     let meta = path.symlink_metadata()?;
