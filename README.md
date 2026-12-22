@@ -7,7 +7,7 @@ repository for source code, documentation and releases.
 
 | Plugin | What it does | Source for review | Availability |
 | --- | --- | --- | --- |
-| [Notebook](https://github.com/yori-project/yori-notebook-plugin) | Search notes and organise the same notes as cards on a Kanban board. | [`b1dbc21`](https://github.com/yori-project/yori-notebook-plugin/tree/b1dbc2171b9250a7e20d2eb6d326cf2964d22fef) | Unreleased |
+| [Notebook](https://github.com/yori-project/yori-notebook-plugin) | Search notes and organise the same notes as cards on a Kanban board. | [`3c5d0f0`](https://github.com/yori-project/yori-notebook-plugin/tree/3c5d0f0ca44106949950744096bf618cb74d9e13) | [v0.4.0](https://github.com/yori-project/yori-notebook-plugin/releases/tag/v0.4.0) · Requires a build with portable panels enabled |
 
 Browse the [source submodules](https://github.com/yori-project/plugins/tree/main/sources)
 or [inspect a revision locally](sources/README.md).
@@ -22,8 +22,8 @@ to link your repository here and request a listing in Yori.
 To install a listed plugin, open **Extensions → Discover** in Yori and
 review its release and permissions. Yori fetches the signed package
 identified by the catalogue. It never executes a Git checkout.
-Notebook’s [draft](drafts/README.md) stays out of Discover until a release
-is reviewed.
+Discover uses the published signed catalogue. A merged reference appears
+there only after a maintainer publishes the next catalogue generation.
 
 - **Official** means maintained by Yori. It does not imply release approval.
 - **Community** identifies a contributed listing. **Approved** applies to a

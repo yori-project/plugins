@@ -1,0 +1,12 @@
+repository = "https://github.com/yori-project/yori-notebook-plugin"
+version = "v0.4.0"
+fingerprint = "35631d13a1fe6395fc5af1e616ab47ab150345e392f63b93a2ccec5493c9c2f8"
+publisher = "Yori Project"
+description = "Capture ideas, search notes and organise your board offline."
+readme = "d303c623d40c805c622f7cd0474b77482fa56bd1966615dd8efa2eb1470227c3"
+notes = "8660dc121a07dc20756e99ad1d854330545f56f03700b3360fca2362f14bb2a3"
+screenshots = ["d7b7e14e2bbe063acae9fb578292fcb6c72e69ea1ead707596a1947cb04776fe"]
+
+[portable]
+source = "3c5d0f0ca44106949950744096bf618cb74d9e13"
+digest = "0a419c03115706c15d408e11914efa73c09f44d78b64c3758e42bc2975225cba"
