@@ -31,13 +31,15 @@ and repositories) with reviewed metadata, publisher envelope and inline
 images. Render bounded plain Markdown blocks, no active links or HTML.
 Proposed fixed Yori HTTPS catalog beside approvals.json. One global
 fetch per artifact, no user choices. Extend signed approval payload with
-catalog SHA-256 and sorted blocked fingerprints and executable digests. Retain generation,
-issued and seven-day max expiry. Old strict readers reject new fields,
+catalog SHA-256 and sorted blocked fingerprints and executable digests.
+Require generation, issue time and an explicit expiry field. A signed
+null lasts until replaced. Enforce the original seven-day maximum for
+earlier numeric deadlines. Older readers reject null,
 so provision only after coordinated host upgrade. Require block-aware
 policy for launch. Keep one verified private cache under lock. Reject
 forks, rollback, dropping known blocks and approval conflicts. A new
 policy takes effect even if catalog fails. Only matching catalog bytes
-may be displayed. Offline use requires valid unexpired cached policy.
+may be displayed. Offline use requires a valid cached policy.
 A known block takes priority even when expired. Unavailable, stale or
 invalid policy prevents launch, distinct from publisher failure.
 
@@ -120,7 +122,7 @@ preparation gate. Keep the existing staged artifact format and limits.
 1. The reviewed PR validator must materialize an empty reference root
    when the Git tree has no listings. Produce a two-byte empty JSON
    array. Bootstrap once offline with no approvals, then use the same
-   renewal and decision process as a populated registry.
+   publication and decision process as a populated registry.
 2. A candidate directory contains the exact publisher envelope, signed
    executable, README, release notes and consecutive numbered images.
    Verify the API 4 release and executable digest before building the

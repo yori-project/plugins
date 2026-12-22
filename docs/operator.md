@@ -81,8 +81,8 @@ with the authority records. A different working directory or machine
 cannot see this reservation. Never initialize the same authority there.
 Use the absolute path to the reviewed tool when outside the checkout.
 
-The third command renews or changes the
-catalog without changing decisions. The fourth approves a native release,
+The third command changes the catalog without changing decisions.
+The fourth approves a native release,
 the fifth a portable one. Take `reviewer` from the protected
 configuration, never from the attestation. The last two work without contacting
 the publisher. Withdrawal needs only the fingerprint. For emergency
@@ -99,8 +99,12 @@ before reserving a single successor by exclusive file creation in the
 prior directory. Only then does it sign, write the pair and rename the
 pending directory. Never sign two branches from copied checkpoints. Never
 remove the reservation to retry. Preserve the authoritative copy and
-recover the staged files if interrupted. Escalate uncertain signing state
-to the release authority before continuing.
+recover the staged files if interrupted. The run summary retains the
+public envelope in base64 as a second copy. Only use a recovered envelope
+with a catalog matching its signed digest. If a signature may exist and
+cannot be recovered, keep the reservation and stop issuance under that
+authority. Never reuse its generation. Authority replacement requires
+separate review and must retain all blocks.
 
 ### Independent verification
 
@@ -114,10 +118,13 @@ supplied alongside the staged files. These checks require no private key.
 
 Verify every pair before handoff. The command checks the signature,
 validity interval, catalog hash and catalog contents. It reports the
-generation and both SHA-256 hashes. A valid, unexpired pair can still be
+generation and both SHA-256 hashes. A valid pair can still be
 old. Compare the previous pair to the independent protected checkpoint
-and require exactly one generation of advancement. An expired previous
-generation can still be renewed from its trusted checkpoint.
+and require exactly one generation of advancement. To migrate an earlier
+timed policy, first update readers. Use **publish** with **reuse** and
+no fingerprint. This works even if the trusted checkpoint has expired.
+Require an explicit null expiry, identical catalog bytes and identical
+approvals and blocks. An unchanged successor is refused after migration.
 
 ## Protected workflow and publication handoff
 
@@ -163,7 +170,8 @@ on the reviewed branch for approval or blocking. To approve a portable
 release, add the attestation as `decisions/<fingerprint>.reproduction.json`.
 Dispatch **Stage reviewed
 registry** on that branch. Use **reuse** when the upstream is unavailable.
-Leave the fingerprint blank for renewal. Before granting environment
+For a listing change use **publish** with a blank fingerprint.
+Before granting environment
 approval verify the immutable commit and exact operation. Check that no
 previous pair is outstanding. Set the protected `REGISTRY_RESERVATION`
 for that one waiting workflow run to the following slash-separated string.
@@ -187,8 +195,9 @@ make an emergency block visible first. A mismatched catalog fails closed.
 Read back the exact served bytes before advancing the checkpoint. Preserve
 the new pair securely and clear the reservation. On failed artifact upload
 or publication stop issuance and reconcile the signed generation with
-the authority. Never publish a lower generation or a fork. Renew well
-before seven days. Offline clients learn blocks on refresh or review
-and stop opening releases on expiry. Running sessions are not killed.
+the authority. Never publish a lower generation or a fork. Publish only
+when listings or decisions change. A disconnected client can use its
+last verified untimed policy indefinitely. It learns new blocks on
+refresh or review. Running sessions are not killed.
 
 No deployment target or key is provisioned by these instructions.
