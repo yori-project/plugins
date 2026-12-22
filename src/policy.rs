@@ -1,6 +1,8 @@
 use crate::{
     catalog,
+    evidence::{Evidence, Reviewed, now},
     github::TARGET,
+    manifest::Manifest,
     read,
     signed::{Envelope, LIMIT, POLICY, hash, pin},
 };
@@ -11,7 +13,6 @@ use std::{
     fs,
     io::{Read, Write},
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
 const WEEK: u64 = 604800;
@@ -25,47 +26,52 @@ pub struct Policy {
     pub blocked: Vec<String>,
     pub catalog: String,
 }
-#[derive(Clone)]
-pub struct Release {
-    pub fingerprint: String,
-    pub digest: String,
-}
 impl Policy {
-    fn decide(&mut self, operation: &[String], authority: &str) -> Result<()> {
-        match operation {
+    /// Apply one operator decision.
+    ///
+    /// Withdrawing and blocking ask for no evidence, so a bad release can
+    /// always be stopped at once.
+    pub fn decide(&mut self, operation: &[String], authority: &str, now: u64) -> Result<()> {
+        match operation.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
             [] => Ok(()),
-            [action, expected] if action == "withdraw" => self.withdraw(expected),
-            [action, file, expected] if action == "approve" || action == "block" => {
-                let (env, m) = Envelope::release(&read(Path::new(file), LIMIT)?, TARGET)?;
-                ensure!(&env.fingerprint() == expected, "different release");
-                ensure!(action == "block" || public_hex(&env.key) != authority, "authority used as publisher");
-                self.change(action, Release { fingerprint: expected.clone(), digest: m.digest })
+            ["withdraw", expected] => self.withdraw(expected),
+            ["block", file, expected] => {
+                let (release, manifest) = signed_release(file, expected)?;
+                self.block(release.fingerprint(), manifest.digest);
+                Ok(())
             }
-            _ => bail!("expected approve, withdraw or block with signed release and fingerprint"),
+            ["approve", file, expected] => {
+                let (release, manifest) = signed_release(file, expected)?;
+                self.approve(Reviewed::check(&release, &manifest, authority, None, now)?)
+            }
+            ["approve", file, expected, attestation, reviewer] => {
+                let (release, manifest) = signed_release(file, expected)?;
+                let attestation = read(Path::new(attestation), LIMIT)?;
+                let evidence = Evidence { attestation: &attestation, reviewer };
+                self.approve(Reviewed::check(&release, &manifest, authority, Some(&evidence), now)?)
+            }
+            _ => bail!(
+                "expected approve RELEASE PIN [ATTESTATION REVIEWER_PUBLIC_KEY], block RELEASE PIN or withdraw PIN"
+            ),
         }
     }
 
-    pub fn change(&mut self, cmd: &str, release: Release) -> Result<()> {
-        let Release { fingerprint, digest } = release;
-        let approved = self.approvals.contains(&fingerprint);
-        match cmd {
-            "approve" if !approved => {
-                ensure!(!self.blocked.contains(&fingerprint) && !self.blocked.contains(&digest), "blocked");
-                self.approvals.push(fingerprint);
-                self.approvals.sort();
-            }
-            "withdraw" => self.withdraw(&fingerprint)?,
-            "block" => {
-                self.approvals.retain(|s| s != &fingerprint);
-                self.blocked.extend([fingerprint, digest]);
-                self.blocked.sort();
-                self.blocked.dedup();
-            }
-            _ => bail!("invalid decision or already applied"),
-        }
+    pub fn approve(&mut self, release: Reviewed) -> Result<()> {
+        let Reviewed { fingerprint, digest } = release;
+        ensure!(!self.blocked.contains(&fingerprint) && !self.blocked.contains(&digest), "blocked");
+        ensure!(!self.approvals.contains(&fingerprint), "already approved");
+        self.approvals.push(fingerprint);
+        self.approvals.sort();
         Ok(())
     }
-    fn withdraw(&mut self, fingerprint: &str) -> Result<()> {
+
+    pub fn block(&mut self, fingerprint: String, digest: String) {
+        self.approvals.retain(|s| s != &fingerprint);
+        self.blocked.extend([fingerprint, digest]);
+        self.blocked.sort();
+        self.blocked.dedup();
+    }
+    pub fn withdraw(&mut self, fingerprint: &str) -> Result<()> {
         let index = self
             .approvals
             .binary_search_by(|v| v.as_str().cmp(fingerprint))
@@ -98,7 +104,7 @@ impl Policy {
         Ok(())
     }
     pub fn sign(&self, key: &Ed25519KeyPair) -> Result<Vec<u8>> {
-        let bytes = Envelope::sign(key, serde_json::to_string(self)?)?;
+        let bytes = Envelope::sign(key, serde_json::to_string(self)?, POLICY)?;
         Self::open(&bytes, &public_hex(key.public_key().as_ref()))?;
         Ok(bytes)
     }
@@ -125,7 +131,7 @@ impl Policy {
 pub fn verify(pair: &Path, authority: &str) -> Result<()> {
     let envelope = read(&pair.join("approvals.json"), LIMIT)?;
     let policy = Policy::open(&envelope, authority)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let now = now()?;
     ensure!((policy.issued..policy.expires).contains(&now), "policy outside validity period");
     let catalog = policy.bound_catalog(pair)?;
     policy.check_publishers(&catalog, authority)?;
@@ -133,9 +139,13 @@ pub fn verify(pair: &Path, authority: &str) -> Result<()> {
     Ok(())
 }
 pub fn stage(previous: &str, input: &str, out: &Path, authority: &str, operation: &[String]) -> Result<()> {
-    let key = key(authority)?;
-    let (mut policy, bytes) = prepare_generation(previous, input, authority, operation)?;
-    policy.advance(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(), &bytes)?;
+    let key = signing_key(authority)?;
+    let now = now()?;
+    let (mut policy, bytes) = prepare_generation(previous, input, authority)?;
+    ensure!(previous != "init" || operation.is_empty(), "initialize without decisions");
+    policy.decide(operation, authority, now)?;
+    policy.check_publishers(&bytes, authority)?;
+    policy.advance(now, &bytes)?;
     publish_pair(out, &bytes, || {
         if previous == "init" {
             reserve(Path::new("."), &format!("bootstrap-{authority}"), out)?;
@@ -147,9 +157,8 @@ pub fn stage(previous: &str, input: &str, out: &Path, authority: &str, operation
     println!("staged generation {} · catalog {}", policy.generation, policy.catalog);
     Ok(())
 }
-fn prepare_generation(previous: &str, input: &str, authority: &str, operation: &[String]) -> Result<(Policy, Vec<u8>)> {
-    let mut policy = if previous == "init" {
-        ensure!(operation.is_empty(), "initialize without decisions");
+fn prepare_generation(previous: &str, input: &str, authority: &str) -> Result<(Policy, Vec<u8>)> {
+    let policy = if previous == "init" {
         Policy::default()
     } else {
         Policy::open(&read(&Path::new(previous).join("approvals.json"), LIMIT)?, authority)?
@@ -159,14 +168,18 @@ fn prepare_generation(previous: &str, input: &str, authority: &str, operation: &
     } else {
         read(Path::new(input), catalog::MAX)?
     };
-    policy.decide(operation, authority)?;
-    policy.check_publishers(&bytes, authority)?;
     Ok((policy, bytes))
 }
-fn public_hex(key: &[u8]) -> String {
+fn signed_release(file: &str, expected: &str) -> Result<(Envelope, Manifest)> {
+    let (release, manifest) = Envelope::release(&read(Path::new(file), LIMIT)?, TARGET)?;
+    ensure!(release.fingerprint() == expected, "different release");
+    Ok((release, manifest))
+}
+pub fn public_hex(key: &[u8]) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
-fn key(authority: &str) -> Result<Ed25519KeyPair> {
+/// The private half of `authority`, from standard input.
+pub fn signing_key(authority: &str) -> Result<Ed25519KeyPair> {
     let mut seed = Zeroizing::new(Vec::new());
     std::io::stdin().take(33).read_to_end(&mut seed)?;
     let key =

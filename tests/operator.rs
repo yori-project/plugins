@@ -39,6 +39,29 @@ fn read(root: &Path, name: &str) -> Value {
     serde_json::from_str(signed["payload"].as_str().unwrap()).unwrap()
 }
 #[test]
+fn fingerprint_requires_a_verified_release() {
+    with_initial_policy("fingerprint", |root| {
+        let pin = publisher(root, Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap());
+        let fingerprint = || {
+            Command::new(env!("CARGO_BIN_EXE_registry"))
+                .current_dir(root)
+                .args(["fingerprint", "release"])
+                .output()
+                .unwrap()
+        };
+        let result = fingerprint();
+        assert!(result.status.success());
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), pin);
+        let file = root.join("release");
+        let changed = fs::read_to_string(&file).unwrap().replace("Sample", "Changed");
+        fs::write(file, changed).unwrap();
+        let result = fingerprint();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+    });
+}
+
+#[test]
 fn stage_and_reserve_a_single_successor() {
     let root = std::env::temp_dir().join(format!("registry-operator-{}", std::process::id()));
     fs::create_dir(&root).unwrap();

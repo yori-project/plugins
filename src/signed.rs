@@ -22,10 +22,13 @@ pub fn pin(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 impl Envelope {
-    pub fn sign(key: &Ed25519KeyPair, payload: String) -> Result<Vec<u8>> {
-        let signature = key.sign(format!("{POLICY}{payload}").as_bytes()).as_ref().to_vec();
+    pub fn sign_release(key: &Ed25519KeyPair, payload: String) -> Result<Self> {
+        Ok(serde_json::from_slice(&Self::sign(key, payload, RELEASE)?)?)
+    }
+    pub fn sign(key: &Ed25519KeyPair, payload: String, domain: &str) -> Result<Vec<u8>> {
+        let signature = key.sign(format!("{domain}{payload}").as_bytes()).as_ref().to_vec();
         let bytes = serde_json::to_vec(&Self { key: key.public_key().as_ref().try_into()?, payload, signature })?;
-        Self::verify(&bytes, POLICY)?;
+        Self::verify(&bytes, domain)?;
         Ok(bytes)
     }
     pub fn verify(bytes: &[u8], domain: &str) -> Result<Self> {
@@ -38,10 +41,12 @@ impl Envelope {
             .map_err(|_| anyhow::anyhow!("bad signature"))?;
         Ok(signed)
     }
-    pub fn release(bytes: &[u8], target: &str) -> Result<(Self, Manifest)> {
+    /// A signed portable release, or a native one for `native`.
+    pub fn release(bytes: &[u8], native: &str) -> Result<(Self, Manifest)> {
         let signed = Self::verify(bytes, RELEASE)?;
         let m: Manifest = serde_json::from_str(&signed.payload)?;
-        ensure!(m.valid(&m.repository) && pin(&m.digest) && m.target == target, "incompatible release");
+        ensure!(m.portable() || m.target == native, "incompatible release");
+        ensure!(m.valid(&m.repository) && pin(&m.digest), "invalid release");
         Ok((signed, m))
     }
     pub fn fingerprint(&self) -> String {

@@ -34,8 +34,9 @@ is reviewed.
 
 The app fetches public artifacts without disclosing which extensions a
 person uses. It verifies the signed list and catalog digest independently
-of GitHub. Installation still requires a verified publisher, Developer ID,
-notarisation, enforced isolation and explicit consent. Permissions start off.
+of GitHub. Installation still requires a verified publisher, enforced
+isolation and explicit consent, and Developer ID and notarisation for a
+native plugin. Permissions start off.
 
 ## Get involved
 
@@ -51,3 +52,7 @@ only when references exist. The [operator guide](docs/operator.md)
 explains staging, protected publication setup and emergency response.
 The [roadmap](docs/roadmap.md) and [verification notes](docs/verification.md)
 describe scope and evidence. No signing material belongs in this repository.
+
+Start with [writing a panel](docs/write-a-panel.md) in Rust.
+[Portable panels](docs/portable.md) covers publishing and reviewing a Rust
+plugin that needs no Apple signing.

@@ -4,7 +4,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [renew, approve, withdraw, block]
+        options: [renew, approve, withdraw, block, initialise]
         required: true
       fingerprint:
         description: Exact release fingerprint for a decision
@@ -20,7 +20,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   stage:
-    if: github.ref_protected && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    if: >-
+      github.repository == 'yori-project/plugins' && github.ref_protected &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
     environment: registry-signing
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -32,8 +34,22 @@ jobs:
           PIN: ${{ inputs.fingerprint }}
           REUSE: ${{ inputs.reuse }}
           CHECKPOINT: ${{ vars.APPROVALS_SHA256 }}
+          INITIAL: ${{ vars.REGISTRY_BOOTSTRAP }}
+          AUTHORITY: ${{ vars.REGISTRY_PUBLIC_KEY_HEX }}
         run: |
           [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$AUTHORITY" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$DECISION" == initialise ]]; then
+            [[ -z "$CHECKPOINT$RESERVATION$PIN" && "$REUSE" == false ]]
+            empty="$(printf '[]' | sha256sum | cut -d' ' -f1)"
+            [[ "$INITIAL" == "$GITHUB_RUN_ID/$GITHUB_SHA/$AUTHORITY/$empty" ]]
+            for name in approvals catalog; do
+              status="$(curl -q -sS --max-time 30 -o /dev/null -w '%{http_code}' "https://yori-project.github.io/panels/$name.json")"
+              [[ "$status" == 404 ]]
+            done
+            exit 0
+          fi
+          [[ "$CHECKPOINT" =~ ^[0-9a-f]{64}$ ]]
           [[ "$RESERVATION" == "$GITHUB_RUN_ID/$GITHUB_SHA/$CHECKPOINT/$DECISION/$PIN/$REUSE" ]]
           case "$DECISION" in
             renew) [[ -z "$PIN" ]] ;;
@@ -53,6 +69,7 @@ jobs:
         if: ${{ !inputs.reuse }}
         run: target/debug/registry validate . "$RUNNER_TEMP/catalog.json"
       - name: Match previous generation against protected checkpoint
+        if: inputs.operation != 'initialise'
         env:
           CHECKPOINT: ${{ vars.APPROVALS_SHA256 }}
         working-directory: ${{ runner.temp }}
@@ -69,28 +86,44 @@ jobs:
           PIN: ${{ inputs.fingerprint }}
           REUSE: ${{ inputs.reuse }}
           AUTHORITY: ${{ vars.REGISTRY_PUBLIC_KEY_HEX }}
+          REVIEWER: ${{ vars.REGISTRY_REVIEWER_KEY_HEX }}
           SEED: ${{ secrets.REGISTRY_SEED_BASE64 }}
         shell: bash
         run: |
           catalog="$RUNNER_TEMP/catalog.json"
+          previous="$RUNNER_TEMP/previous"
           if [[ "$REUSE" == true ]]; then catalog=reuse; fi
           args=()
-          if [[ "$OPERATION" != renew ]]; then
+          if [[ "$OPERATION" == initialise ]]; then
+            printf '[]' | cmp - "$catalog"
+            previous=init
+          elif [[ "$OPERATION" != renew ]]; then
             if [[ "$OPERATION" == withdraw ]]; then
               args=(withdraw "$PIN")
             else
               args=("$OPERATION" "decisions/$PIN.json" "$PIN")
+              # The tool refuses to approve a portable release without this.
+              evidence="decisions/$PIN.reproduction.json"
+              if [[ "$OPERATION" == approve && -e "$evidence" ]]; then args+=("$evidence" "$REVIEWER"); fi
             fi
           fi
-          printf %s "$SEED" | base64 -d | env -u SEED target/debug/registry stage "$RUNNER_TEMP/previous" "$catalog" "$RUNNER_TEMP/pair" "$AUTHORITY" "${args[@]}"
+          printf %s "${SEED:?}" | base64 -d | env -u SEED target/debug/registry stage "$previous" "$catalog" "$RUNNER_TEMP/pair" "$AUTHORITY" "${args[@]}"
       - name: Verify the staged pair using the protected public key
         env:
           AUTHORITY: ${{ vars.REGISTRY_PUBLIC_KEY_HEX }}
-        run: target/debug/registry verify "$RUNNER_TEMP/pair" "$AUTHORITY"
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          target/debug/registry verify "$RUNNER_TEMP/pair" "$AUTHORITY"
+          # The initial catalogue is exactly []. Preserve the public signature
+          # separately so an interrupted artifact upload can be recovered.
+          if [[ "$OPERATION" == initialise ]]; then
+            base64 -w0 "$RUNNER_TEMP/pair/approvals.json" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Stage only the two public files for publication review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reviewed-registry-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pair/*.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 14

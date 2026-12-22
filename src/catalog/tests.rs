@@ -2,7 +2,7 @@ use super::*;
 use crate::signed::RELEASE;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::json;
-fn png_bytes(side: u32, kind: png::ColorType, transparent: bool) -> Vec<u8> {
+pub fn png_bytes(side: u32, kind: png::ColorType, transparent: bool) -> Vec<u8> {
     let mut result = vec![];
     let mut encoder = png::Encoder::new(&mut result, side, side);
     encoder.set_color(kind);

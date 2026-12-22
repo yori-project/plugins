@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
+    evidence::Reviewed,
     github::Source,
-    policy::{Policy, Release},
+    policy::Policy,
     signed::{Envelope, hash},
 };
 use ring::signature::Ed25519KeyPair;
@@ -28,7 +29,7 @@ impl Source for Offline {
         )?)
     }
 }
-fn submission(root: &Path, file: &str, target: &'static str) -> Result<(Vec<u8>, Release)> {
+fn submission(root: &Path, file: &str, target: &'static str) -> Result<(Vec<u8>, Reviewed)> {
     let sample = Path::new("target/sample");
     let bytes = fs::read(sample.join(file))?;
     let (signed, m) = Envelope::release(&bytes, target)?;
@@ -65,15 +66,15 @@ screenshots = ["{}"]
             ("screenshot-1.png".into(), image),
         ]),
     };
-    let catalog = catalog::build(root, &source)?;
+    let catalog = catalog::build(root, "HEAD", &source)?;
     assert_eq!(catalog::validate(&catalog, github::TARGET).is_ok(), target == github::TARGET);
     for name in source.assets.clone().keys() {
         let saved = source.assets[name].clone();
         source.assets.get_mut(name).unwrap()[0] ^= 1;
-        assert!(catalog::build(root, &source).is_err());
+        assert!(catalog::build(root, "HEAD", &source).is_err());
         source.assets.insert(name.clone(), saved);
     }
-    Ok((catalog, Release { fingerprint, digest: m.digest }))
+    Ok((catalog, Reviewed::check(&signed, &m, "", None, NOW)?))
 }
 #[test]
 #[ignore = "requires the compiled offline sample and synthetic test authority"]
@@ -92,14 +93,16 @@ fn stage_sample() -> Result<()> {
         policy::publish_pair(&root.join(name), bytes, || p.sign(&key))
     };
     write(&mut policy, "unlisted", b"[]")?;
-    policy.change("approve", old.clone())?;
+    let pin = old.fingerprint.clone();
+    let again = Reviewed { fingerprint: pin.clone(), digest: old.digest.clone() };
+    policy.approve(old)?;
     write(&mut policy, "approved-url", b"[]")?;
-    policy.change("withdraw", old.clone())?;
+    policy.withdraw(&pin)?;
     write(&mut policy, "withdrawn", b"[]")?;
     write(&mut policy, "listed", &catalog)?;
-    policy.change("approve", old)?;
+    policy.approve(again)?;
     write(&mut policy, "approved", &catalog)?;
     write(&mut policy, "update", &update)?;
-    policy.change("block", new)?;
+    policy.block(new.fingerprint, new.digest);
     write(&mut policy, "blocked", &update)
 }
