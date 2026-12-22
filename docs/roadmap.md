@@ -4,3 +4,5 @@
 - **T10f.8** Browse and report from the native Extensions page.
 - **T10f.9** Review replacements and enforce signed blocks. See the
   [locked scope](gates/M10f.md) and [design](designs/registry.md).
+- **T10f.10** [Stage one portable guest offline](portable.md) from a pinned
+  source submodule. Keep production validation native-only.

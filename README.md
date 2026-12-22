@@ -51,3 +51,7 @@ only when references exist. The [operator guide](docs/operator.md)
 explains staging, protected publication setup and emergency response.
 The [roadmap](docs/roadmap.md) and [verification notes](docs/verification.md)
 describe scope and evidence. No signing material belongs in this repository.
+
+The [portable catalogue experiment](docs/portable.md) lets maintainers
+rehearse listing, approval and blocking against a reviewed Rust source
+revision offline. These packages are for the test harness only.

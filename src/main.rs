@@ -17,6 +17,9 @@ fn main() -> Result<()> {
     let command = args.next().unwrap_or_default();
     let arguments = args.collect::<Vec<_>>();
     match (command.as_str(), arguments.as_slice()) {
+        ("portable-demo", [id, source, module, out]) => {
+            catalog::portable::stage(id, source, Path::new(module), Path::new(out))
+        }
         ("candidate", [root, publisher, description]) => {
             print!("{}", catalog::candidate::generate(Path::new(root), publisher, description)?);
             Ok(())
@@ -32,7 +35,7 @@ fn main() -> Result<()> {
             policy::stage(previous, catalog, Path::new(out), authority, operation)
         }
         _ => bail!(
-            "expected candidate DIRECTORY PUBLISHER DESCRIPTION, references SHA DIRECTORY, validate ROOT CATALOG, verify PAIR PUBLIC_KEY or stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [ACTION MANIFEST PIN]"
+            "expected portable-demo ID SOURCE MODULE OUTPUT, candidate DIRECTORY PUBLISHER DESCRIPTION, references SHA DIRECTORY, validate ROOT CATALOG, verify PAIR PUBLIC_KEY or stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [ACTION MANIFEST PIN]"
         ),
     }
 }

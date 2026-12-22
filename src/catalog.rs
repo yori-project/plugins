@@ -1,4 +1,5 @@
 pub mod candidate;
+pub mod portable;
 use crate::{
     github::Source,
     manifest, read,
@@ -13,6 +14,7 @@ use std::{
     path::Path,
 };
 pub const MAX: usize = 2 * 1024 * 1024;
+const PIXELS: usize = 16 * 1024 * 1024;
 const README_LIMIT: usize = 16384;
 const NOTES_LIMIT: usize = 4096;
 const SCREENSHOTS: std::ops::RangeInclusive<usize> = 1..=3;
@@ -92,7 +94,7 @@ pub fn validate(bytes: &[u8], target: &str) -> Result<Vec<Publication>> {
     ensure!(bytes.len() <= MAX, "catalog too large");
     let entries: Vec<Entry> = serde_json::from_slice(bytes)?;
     ensure!(entries.len() <= 128, "too many entries");
-    let mut pixels = 16 * 1024 * 1024;
+    let mut pixels = PIXELS;
     let mut ids = BTreeSet::new();
     let mut repos = BTreeSet::new();
     let mut publications = Vec::new();

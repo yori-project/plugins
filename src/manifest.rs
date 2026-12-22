@@ -3,7 +3,7 @@ pub const API: u8 = 4;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 pub type Grants = BTreeSet<Scope>;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// Encrypted snapshots for this publisher and repository.
@@ -44,6 +44,12 @@ pub fn segment(value: &str) -> bool {
 pub fn team(value: &str) -> bool {
     value.len() == 10 && value.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
+pub fn display_name(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 60 && value.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+}
+pub fn unique_scopes(scopes: &[Scope]) -> bool {
+    scopes.iter().copied().collect::<Grants>().len() == scopes.len()
+}
 impl Manifest {
     pub fn valid(&self, url: &str) -> bool {
         self.api == API
@@ -54,13 +60,9 @@ impl Manifest {
             && self.valid_identity()
             && segment(&self.asset)
             && self.asset.ends_with(&format!("-{}", self.target))
-            && self.scopes.iter().copied().collect::<Grants>().len() == self.scopes.len()
+            && unique_scopes(&self.scopes)
     }
     fn valid_identity(&self) -> bool {
-        team(&self.team)
-            && segment(&self.id)
-            && !self.name.trim().is_empty()
-            && self.name.len() <= 60
-            && self.name.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        team(&self.team) && segment(&self.id) && display_name(&self.name)
     }
 }
