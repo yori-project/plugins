@@ -13,9 +13,11 @@ approved or blocked with its public signed manifest and fingerprint.
 1. Protect the default branch, disallow bypasses and require independent
    maintainer review of the toolchain, lockfile, workflows, official
    provenance, decisions and package changes. Require reference validation.
-   The PR workflow runs reviewed base tooling on bounded regular reference blobs
-   at the immutable head SHA, without checking out the candidate. Keep token permissions read-only, with no
-   secrets or shared caches. Test changes to tooling in isolation before
+   The read-only `pull_request` workflow runs base tooling on bounded
+   regular reference blobs at the immutable head SHA. It leaves source
+   submodules uninitialised. Review workflow changes directly because
+   the PR can change its own checks. Keep token permissions read-only,
+   with no secrets or shared caches. Test changes to tooling in isolation before
    review. The initial trusted workflow requires a separately reviewed
    bootstrap commit in an empty repository.
 2. Establish a dedicated Ed25519 policy authority through the release
