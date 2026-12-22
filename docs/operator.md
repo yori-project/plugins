@@ -7,7 +7,8 @@ digest, requested permissions and refusal behavior before approving.
 Review the rendered README, images and release notes. Never run software
 from a submission on the signing runner. Approve a portable release only
 after its source was read and [reproduced](portable.md#review-a-portable-plugin)
-at the exact digest, on a machine without the signing key. An unlisted release can be
+at the exact digest, on a machine without the signing key. The tool
+requires the reviewer's attestation of that reproduction. An unlisted release can be
 approved or blocked with its public signed manifest and fingerprint.
 
 ## Initial setup
@@ -41,7 +42,11 @@ approved or blocked with its public signed manifest and fingerprint.
    of the first. Confirm control and test with an isolated client before
    enabling distribution. Deploy block-aware app readers before changing
    policy schema. Older readers cannot enforce these denials.
-4. Bootstrap a new authority once using the offline procedure below.
+4. Establish a reviewer key that a maintainer other than the policy signer
+   holds, on a machine that never builds submissions. Set its public half
+   as `REGISTRY_REVIEWER_KEY_HEX` in the protected environment. Until it is
+   set no portable release can be approved. Blocks and withdrawals still work.
+5. Bootstrap a new authority once using the offline procedure below.
    Never restart an existing sequence. Record the published policy file's
    SHA-256 as `APPROVALS_SHA256` in the protected environment.
 
@@ -61,6 +66,7 @@ tool=target/debug/registry
 "$tool" stage init target/catalog.json first "$authority"
 "$tool" stage current target/catalog.json next "$authority"
 "$tool" stage current target/catalog.json next "$authority" approve release.json "$pin"
+"$tool" stage current target/catalog.json next "$authority" approve portable.json "$pin" attestation.json "$reviewer"
 "$tool" stage current reuse next "$authority" withdraw "$pin"
 "$tool" stage current reuse next "$authority" block release.json "$pin"
 ```
@@ -76,7 +82,9 @@ cannot see this reservation. Never initialize the same authority there.
 Use the absolute path to the reviewed tool when outside the checkout.
 
 The third command renews or changes the
-catalog without changing decisions. The last two work without contacting
+catalog without changing decisions. The fourth approves a native release,
+the fifth a portable one. Take `reviewer` from the protected
+configuration, never from the attestation. The last two work without contacting
 the publisher. Withdrawal needs only the fingerprint. For emergency
 blocking use a previously retained signed manifest even if the release
 is gone. The block remains for that fingerprint and digest, including
@@ -114,7 +122,9 @@ generation can still be renewed from its trusted checkpoint.
 ## Protected workflow and publication handoff
 
 Keep the verified publisher envelope as `decisions/<fingerprint>.json`
-on the reviewed branch for approval or blocking. Dispatch **Stage reviewed
+on the reviewed branch for approval or blocking. To approve a portable
+release, add the attestation as `decisions/<fingerprint>.reproduction.json`.
+Dispatch **Stage reviewed
 registry** on that branch. Use **reuse** when the upstream is unavailable.
 Leave the fingerprint blank for renewal. Before granting environment
 approval verify the immutable commit and exact operation. Check that no

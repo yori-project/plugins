@@ -12,13 +12,15 @@ fn unknown_or_malformed_references_fail() {
 fn permanent_denial_survives_approval_attempts() {
     let pin = "a".repeat(64);
     let mut policy = policy::Policy::default();
-    let release = policy::Release { fingerprint: pin.clone(), digest: "b".repeat(64) };
-    policy.change("approve", release.clone()).unwrap();
-    policy.change("withdraw", release.clone()).unwrap();
+    let digest = "b".repeat(64);
+    let release = |fingerprint: &str| evidence::Reviewed { fingerprint: fingerprint.into(), digest: digest.clone() };
+    policy.approve(release(&pin)).unwrap();
+    assert!(policy.approve(release(&pin)).is_err());
+    policy.withdraw(&pin).unwrap();
     assert!(policy.approvals.is_empty() && policy.blocked.is_empty());
-    policy.change("block", release.clone()).unwrap();
-    assert!(policy.change("approve", release.clone()).is_err());
-    assert!(policy.change("approve", policy::Release { fingerprint: "f".repeat(64), ..release }).is_err());
+    policy.block(pin.clone(), digest.clone());
+    assert!(policy.approve(release(&pin)).is_err());
+    assert!(policy.approve(release(&"f".repeat(64))).is_err());
     assert!(policy.blocked.contains(&pin));
 }
 mod example;

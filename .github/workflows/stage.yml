@@ -69,6 +69,7 @@ jobs:
           PIN: ${{ inputs.fingerprint }}
           REUSE: ${{ inputs.reuse }}
           AUTHORITY: ${{ vars.REGISTRY_PUBLIC_KEY_HEX }}
+          REVIEWER: ${{ vars.REGISTRY_REVIEWER_KEY_HEX }}
           SEED: ${{ secrets.REGISTRY_SEED_BASE64 }}
         shell: bash
         run: |
@@ -80,6 +81,9 @@ jobs:
               args=(withdraw "$PIN")
             else
               args=("$OPERATION" "decisions/$PIN.json" "$PIN")
+              # The tool refuses to approve a portable release without this.
+              evidence="decisions/$PIN.reproduction.json"
+              if [[ "$OPERATION" == approve && -e "$evidence" ]]; then args+=("$evidence" "$REVIEWER"); fi
             fi
           fi
           printf %s "$SEED" | base64 -d | env -u SEED target/debug/registry stage "$RUNNER_TEMP/previous" "$catalog" "$RUNNER_TEMP/pair" "$AUTHORITY" "${args[@]}"

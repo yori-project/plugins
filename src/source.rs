@@ -1,6 +1,6 @@
 //! A plugin's reviewed source, read only from immutable Git objects.
 use crate::{
-    manifest,
+    manifest::{self, Manifest},
     references::{git, regular_blob},
     signed,
 };
@@ -19,6 +19,17 @@ pub struct Pin {
 }
 
 impl Pin {
+    /// What a signed portable release says it was built from.
+    pub fn of(release: &Manifest) -> Result<Self> {
+        ensure!(release.portable(), "expected a portable release");
+        Ok(Self {
+            repository: release.repository.clone(),
+            version: release.version.clone(),
+            commit: release.revision.clone(),
+            digest: release.digest.clone(),
+        })
+    }
+
     fn validate(&self) -> Result<()> {
         ensure!(manifest::repository(&self.repository) && manifest::version(&self.version), "invalid reference");
         ensure!(manifest::commit(&self.commit), "invalid commit");

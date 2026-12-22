@@ -119,8 +119,8 @@ fn the_reviewed_commit_supplies_the_preview_and_three_distinct_policy_decisions(
     assert!(f.stage("staged"));
     assert!(!f.stage("staged"));
     let path = f.dir.join("staged");
-    let catalog = json_file(&path, "catalog.json");
-    let catalog_hash = digest(&fs::read(path.join("catalog.json")).unwrap());
+    let catalog = json_file(&path, "approved/catalog.json");
+    let catalog_hash = digest(&fs::read(path.join("approved/catalog.json")).unwrap());
     let package = &json_file(&path, "packages.json")[0];
     let authority = json_file(&path, "root.json");
     assert_ne!(package["key"], authority["key"]);
@@ -130,13 +130,13 @@ fn the_reviewed_commit_supplies_the_preview_and_three_distinct_policy_decisions(
     assert_eq!(manifest["source"], f.source);
     assert_eq!(manifest["target"], "wasm32-wasip1");
     assert!(manifest.get("team").is_none());
-    assert_eq!(manifest["digest"], digest(&fs::read(path.join("panel-v4.wasm")).unwrap()));
+    assert_eq!(manifest["digest"], digest(&fs::read(path.join(digest(MODULE))).unwrap()));
     assert_eq!(manifest["scopes"], json!(["storage"]));
     let mut bytes: Vec<u8> = serde_json::from_value(package["key"].clone()).unwrap();
     bytes.extend_from_slice(package["payload"].as_str().unwrap().as_bytes());
     let fingerprint = digest(&bytes);
-    for (generation, name) in [(1, "listed.json"), (2, "approvals.json"), (3, "blocked.json")] {
-        let response = json_file(&path, name);
+    for (generation, name) in [(1, "listed"), (2, "approved"), (3, "blocked")] {
+        let response = json_file(&path.join(name), "approvals.json");
         assert_eq!(response["key"], authority["key"]);
         let policy = verify(&response, "yori-panel-approvals-v1");
         assert_eq!(policy["catalog"], catalog_hash);
@@ -150,9 +150,8 @@ fn the_reviewed_commit_supplies_the_preview_and_three_distinct_policy_decisions(
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
     let trusted_by = |authority: &str| {
         let mut verify = Command::new(env!("CARGO_BIN_EXE_registry"));
-        verify.current_dir(&f.dir).args(["verify", "staged", authority]).status().unwrap().success()
+        verify.current_dir(&f.dir).args(["verify", "staged/approved", authority]).status().unwrap().success()
     };
-    // `verify` reads the approved response, and only for the key that signed it.
     assert!(trusted_by(&hex));
     assert!(!trusted_by(&"ab".repeat(32)));
 }
@@ -203,7 +202,7 @@ fn replacement_refs_cannot_change_the_reviewed_source() {
     git(&repo, &["replace", &f.source, &replacement]);
     assert_eq!(git(&repo, &["show", &format!("{}:release/README.md", f.source)]), "Substituted preview");
     assert!(f.stage("staged"));
-    assert_eq!(json_file(&f.dir.join("staged"), "catalog.json")[0]["readme"], "Reviewed preview");
+    assert_eq!(json_file(&f.dir.join("staged/approved"), "catalog.json")[0]["readme"], "Reviewed preview");
 }
 
 #[test]

@@ -7,6 +7,7 @@ check:
 
 # The isolated builder's own tests, which need its sandbox: Bubblewrap and `rustup target add wasm32-wasip1`.
 builder-check:
+    cargo test --locked --bin registry sandbox -- --ignored
     cargo test --locked --test reproduce -- --ignored
 
 # Rebuild a plugin from a clone of its source, as pinned by a catalogue commit. Run from main, never from a pull request's checkout.

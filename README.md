@@ -53,5 +53,6 @@ explains staging, protected publication setup and emergency response.
 The [roadmap](docs/roadmap.md) and [verification notes](docs/verification.md)
 describe scope and evidence. No signing material belongs in this repository.
 
+Start with [writing a panel](docs/write-a-panel.md) in Rust.
 [Portable panels](docs/portable.md) covers publishing and reviewing a Rust
 plugin that needs no Apple signing.

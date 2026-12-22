@@ -1,7 +1,7 @@
 //! A production listing of a portable release, answered as GitHub would.
 use super::*;
-use crate::{catalog, github::Source, policy};
-use std::{cell::RefCell, collections::BTreeMap};
+use crate::{catalog, github::Source, signed::hash};
+use std::{cell::RefCell, collections::BTreeMap, fs};
 
 const REPOSITORY: &str = "https://github.com/example/planner";
 
@@ -37,7 +37,7 @@ fn release(module: &[u8], source: &str) -> Envelope {
         "api":API,"id":"planner","name":"Planner","repository":REPOSITORY,"version":"v1.0.0",
         "target":PORTABLE_TARGET,"asset":PORTABLE_ASSET,"scopes":[],"source":source,"digest":hash(module)
     });
-    Envelope::sign_sample(&ephemeral().unwrap(), payload.to_string()).unwrap()
+    Envelope::sign_release(&ephemeral().unwrap(), payload.to_string()).unwrap()
 }
 
 fn published(module: &[u8], release: &Envelope, image: &[u8]) -> Published {
@@ -84,7 +84,7 @@ fn a_published_module_the_app_would_refuse_is_never_listed() {
 }
 
 #[test]
-fn a_portable_release_can_be_approved_and_blocked() {
+fn approving_a_portable_release_needs_evidence_and_blocking_does_not() {
     let folder = std::env::temp_dir().join(format!("portable-decision-{}", std::process::id()));
     fs::create_dir(&folder).unwrap();
     let release = release(b"module", &"a".repeat(40));
@@ -92,10 +92,12 @@ fn a_portable_release_can_be_approved_and_blocked() {
     fs::write(&file, serde_json::to_vec(&release).unwrap()).unwrap();
     let decide = |policy: &mut Policy, action: &str| {
         let operation = [action.to_owned(), file.display().to_string(), release.fingerprint()];
-        policy::Policy::decide(policy, &operation, "authority")
+        policy.decide(&operation, "authority", now().unwrap())
     };
+    let (_, manifest) = Envelope::release(&serde_json::to_vec(&release).unwrap(), PORTABLE_TARGET).unwrap();
     let mut policy = Policy::default();
-    decide(&mut policy, "approve").unwrap();
+    assert!(decide(&mut policy, "approve").unwrap_err().to_string().contains("attestation"));
+    policy.approve(reproduced(&release, &manifest, "authority", now().unwrap()).unwrap()).unwrap();
     assert_eq!(policy.approvals, [release.fingerprint()]);
     decide(&mut policy, "block").unwrap();
     assert!(policy.approvals.is_empty());

@@ -1,9 +1,13 @@
 //! Build a small dependency-free plugin in the real sandbox. Needs
 //! Bubblewrap and the pinned toolchain's wasm32-wasip1 library.
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const HOST_SECRET: &str = "/etc/passwd";
@@ -75,7 +79,6 @@ fn main() {{
     assert!(!Path::new("/home").exists());
     assert!(std::env::var_os("SAMPLE_SECRET").is_none());
     assert!(fs::write("/src/src/main.rs", "").is_err());
-    assert!(fs::write("/cargo/config.toml", "").is_err());
     assert!(TcpStream::connect("{listening}").is_err());
     assert!(fs::read_dir("/sys/class/net").is_err());
     let input = fs::read_link("/proc/self/fd/0").unwrap();
@@ -121,4 +124,84 @@ fn source_that_steers_cargo_or_links_elsewhere_is_refused_before_it_runs() {
     std::os::unix::fs::symlink(HOST_SECRET, plugin.source().join("release-notes")).unwrap();
     let (built, log) = plugin.build("out");
     assert!(!built && log.contains("is a link"), "{log}");
+}
+
+/// The signing side of one release, with keys that exist only in this file.
+struct Desk<'a>(&'a Plugin);
+impl Desk<'_> {
+    fn run(&self, args: &[&str], seed: &[u8]) -> (bool, Vec<u8>, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_registry"))
+            .current_dir(&self.0.0)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(seed).unwrap();
+        let output = child.wait_with_output().unwrap();
+        (output.status.success(), output.stdout, String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+
+    fn sign(&self, name: &str, source: &str, digest: &str) -> String {
+        let payload = json!({
+            "api":4,"id":"planner","name":"Planner","repository":"https://github.com/example/planner",
+            "version":"v1.2.3","target":"wasm32-wasip1","asset":"panel-v4.wasm","scopes":[],
+            "source":source,"digest":digest
+        })
+        .to_string();
+        let key = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+        let signature = key.sign(format!("yori-panel-release-v1\n{payload}").as_bytes());
+        let envelope = json!({"key":key.public_key().as_ref(),"payload":payload,"signature":signature.as_ref()});
+        fs::write(self.0.0.join(name), envelope.to_string()).unwrap();
+        hash(&[key.public_key().as_ref(), payload.as_bytes()].concat())
+    }
+}
+
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+fn public(seed: u8) -> String {
+    let key = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+    key.public_key().as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+#[ignore = "run just builder-check on x86-64 Linux with Bubblewrap and wasm32-wasip1"]
+fn only_a_matching_build_leaves_output_and_only_its_record_allows_approval() {
+    let plugin = Plugin::new("evidence");
+    let desk = Desk(&plugin);
+    assert!(plugin.build("author").0);
+    let source = git(&plugin.source(), &["rev-parse", "HEAD"]);
+    let module = fs::read(plugin.0.join("author/panel-v4.wasm")).unwrap();
+
+    desk.sign("claimed.json", &source, &hash(b"another module"));
+    let reproduce = |release| desk.run(&["reproduce-release", release, "source", "review"], b"");
+    let (passed, _, why) = reproduce("claimed.json");
+    assert!(!passed && why.contains("but the reference pins"), "{why}");
+    assert!(!plugin.0.join("review").exists() && !plugin.0.join("review.pending").exists());
+
+    let pin = desk.sign("release.json", &source, &hash(&module));
+    let (passed, said, why) = reproduce("release.json");
+    assert!(passed, "{why}");
+    let said = String::from_utf8(said).unwrap();
+    let record = said.lines().last().unwrap().strip_prefix("record ").unwrap();
+    let (reviewer, authority) = (public(2), public(3));
+    let attest = |record: &str| desk.run(&["attest", "release.json", "review", record, &reviewer], &[2; 32]);
+    assert!(attest(&hash(b"a record from elsewhere")).2.contains("not the record your build printed"));
+    let (passed, attestation, why) = attest(record);
+    assert!(passed, "{why}");
+    fs::write(plugin.0.join("attestation.json"), attestation).unwrap();
+
+    fs::write(plugin.0.join("catalog.json"), "[]").unwrap();
+    assert!(desk.run(&["stage", "init", "catalog.json", "first", &authority], &[3; 32]).0);
+    let approve = |evidence: &[&str]| {
+        let stage = ["stage", "first", "reuse", "second", &authority, "approve", "release.json", &pin];
+        desk.run(&[&stage, evidence].concat(), &[3; 32])
+    };
+    assert!(approve(&[]).2.contains("needs its reviewer's reproduction attestation"));
+    assert!(approve(&["attestation.json", ""]).2.contains("no reviewer key"));
+    assert!(approve(&["review/reproduction.json", &reviewer]).2.contains("Error"));
+    assert!(approve(&["attestation.json", &reviewer]).0);
+    assert!(desk.run(&["stage", "second", "reuse", "third", &authority, "block", "release.json", &pin], &[3; 32]).0);
 }

@@ -22,14 +22,10 @@ pub fn pin(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 impl Envelope {
-    pub fn sign(key: &Ed25519KeyPair, payload: String) -> Result<Vec<u8>> {
-        Self::sign_domain(key, payload, POLICY)
+    pub fn sign_release(key: &Ed25519KeyPair, payload: String) -> Result<Self> {
+        Ok(serde_json::from_slice(&Self::sign(key, payload, RELEASE)?)?)
     }
-    pub fn sign_sample(key: &Ed25519KeyPair, payload: String) -> Result<Self> {
-        let bytes = Self::sign_domain(key, payload, RELEASE)?;
-        Ok(serde_json::from_slice(&bytes)?)
-    }
-    fn sign_domain(key: &Ed25519KeyPair, payload: String, domain: &str) -> Result<Vec<u8>> {
+    pub fn sign(key: &Ed25519KeyPair, payload: String, domain: &str) -> Result<Vec<u8>> {
         let signature = key.sign(format!("{domain}{payload}").as_bytes()).as_ref().to_vec();
         let bytes = serde_json::to_vec(&Self { key: key.public_key().as_ref().try_into()?, payload, signature })?;
         Self::verify(&bytes, domain)?;

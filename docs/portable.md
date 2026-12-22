@@ -24,7 +24,7 @@ You need x86-64 Linux with Bubblewrap for the final build. A virtual
 machine is fine. Cargo mixes the build machine's type into the module, so
 a Mac produces a working module with a different digest.
 
-1. Write the panel with API 4. Notebook is the worked example. Commit
+1. [Write the panel](write-a-panel.md). Commit
    `Cargo.lock`. Use only crates.io dependencies and crates inside your
    repository, one program in the root package, no `.cargo` folder and no
    links or submodules.
@@ -40,10 +40,20 @@ a Mac produces a working module with a different digest.
    prints the digest of `panel-v4.wasm`.
 3. Create a publisher key once and back it up offline. Every update must
    use it. With another key Yori treats the plugin as a different
-   publisher and refuses the update.
+   publisher and refuses the update. The key is 32 random bytes, and only
+   its owner may read it.
+
+   ```sh
+   (umask 077 && openssl rand -out publisher.seed 32)
+   ```
 4. Write `payload.json` with exactly these fields, then sign it with the
-   publisher tool described in the Yori app's panel release guide. Save
-   the result as `yori-panel-wasm32-wasip1.json`.
+   `panel-catalog` tool from the Yori app's repository. Its
+   [release guide](https://github.com/yori-project/yori/blob/main/crates/app/panels/README.md)
+   says how to build it. The key is read from standard input.
+
+   ```sh
+   panel-catalog seal payload.json < publisher.seed > yori-panel-wasm32-wasip1.json
+   ```
 
    ```json
    {"api":4,"id":"my-plugin","name":"My plugin",
@@ -104,15 +114,37 @@ request's commit.
    ```
 
    This fails unless the source is that commit and version and two
-   isolated builds both match the pinned digest.
-3. Only after it passes, follow the [operator guide](operator.md) to
-   approve the exact fingerprint. Blocking never needs a reproduction.
+   isolated builds both match the pinned digest. A refused build leaves
+   nothing behind, so fix the cause and run it again. When it passes, the
+   output folder holds the module and `reproduction.json`, and the last
+   line printed is the hash of that record. Write the hash down there. For
+   a release without a listing, use
+   `registry reproduce-release <signed file> <clone> <new folder>`.
+3. On your own machine, which holds the reviewer key and never builds
+   submissions, attest what you saw. Take the record's hash from step 2,
+   never from the author or the pull request.
+
+   ```sh
+   target/debug/registry attest release.json reproduced <record hash> "$reviewer" < reviewer.seed > attestation.json
+   ```
+4. Follow the [operator guide](operator.md) to approve the exact
+   fingerprint with that attestation within seven days. Blocking and
+   withdrawing never need one.
+
+The attestation is your word that you ran the build and that it matched.
+It is refused if it covers another release, source or digest, is older
+than seven days or was signed by the publisher's or the policy's own key.
 
 The builder reads raw Git objects, so the source's own Git settings
 cannot change what is built. It uses this repository's pinned Rust
 toolchain and ignores the plugin's. Submitted code runs only with no
 network, terminal, home folder or environment, and a read-only source. Cargo's
 download step alone has a network, and no submitted code runs in it.
+
+Each step is also limited: 15 minutes, 4 GiB of memory including every
+file it writes, 1,024 processes and 4 MiB of log. This needs a systemd
+user session, as on a normal Linux login. Where the limits cannot be set,
+nothing is built. `just builder-check` tests them with hostile builds.
 
 ## Rehearse in the test harness
 
@@ -127,6 +159,19 @@ just reproduce notebook sources/notebook
 target/debug/registry portable-demo notebook sources/notebook target/reproduced/panel-v4.wasm target/fixture
 ```
 
-`listed.json`, `approvals.json` and `blocked.json` are the three policy
-answers to try in turn. Pin the printed checksums of `root.json` and
+The folders `listed`, `approved` and `blocked` are the three answers of
+the public directory, to try in turn. Pin the SHA-256 of `root.json` and
 `packages.json` when building the harness.
+
+To rehearse the real path instead, with a listing, two versions and your
+own disposable keys, work in a scratch clone of this repository:
+
+1. Put each release's files in `releases/<owner>/<repository>/<tag>/`,
+   with its `RELEASE-NOTES.md`. This folder stands in for GitHub.
+2. Commit the listing and source as in **Publish a portable plugin**, then
+   validate that commit with
+   `registry rehearse releases . <catalog file> HEAD`.
+3. Reproduce, attest and stage as a reviewer and operator would. Name the
+   pairs `listed`, `approved`, `updated` and `blocked`.
+4. `registry pack <policy public key> releases <new folder> listed approved updated blocked`
+   writes the harness's input.

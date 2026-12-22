@@ -1,10 +1,12 @@
 //! Review public references or sign a previously validated catalog offline.
 mod catalog;
+mod evidence;
 mod github;
 mod macho;
 mod manifest;
 mod policy;
 mod references;
+mod rehearsal;
 mod reproduce;
 mod signed;
 mod source;
@@ -12,37 +14,58 @@ mod source;
 mod tests;
 
 use anyhow::{Result, bail, ensure};
+use rehearsal::Releases;
 use std::{fs, io::Read, path::Path};
 
+const USAGE: &str = "expected one of
+  build SOURCE COMMIT DIRECTORY
+  candidate DIRECTORY PUBLISHER DESCRIPTION
+  validate ROOT CATALOG [COMMIT]
+  references COMMIT DIRECTORY
+  reproduce ID SOURCE DIRECTORY [COMMIT]
+  reproduce-release RELEASE SOURCE DIRECTORY
+  attest RELEASE REPRODUCTION RECORD_SHA256 REVIEWER_PUBLIC_KEY
+  stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [DECISION]
+  verify PAIR PUBLIC_KEY
+  portable-demo ID SOURCE MODULE OUTPUT
+  rehearse RELEASES ROOT CATALOG COMMIT
+  pack PUBLIC_KEY RELEASES OUTPUT PAIR...";
+
 fn main() -> Result<()> {
-    let mut args = std::env::args().skip(1);
-    let command = args.next().unwrap_or_default();
-    let arguments = args.collect::<Vec<_>>();
-    match (command.as_str(), arguments.as_slice()) {
-        ("portable-demo", [id, source, module, out]) => {
-            catalog::portable::stage(id, source, Path::new(module), Path::new(out))
-        }
-        ("candidate", [root, publisher, description]) => {
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["build", source, commit, out] => reproduce::build(source, commit, Path::new(out)),
+        ["candidate", root, publisher, description] => {
             print!("{}", catalog::candidate::generate(Path::new(root), publisher, description)?);
             Ok(())
         }
-        ("verify", [pair, authority]) => policy::verify(Path::new(pair), authority),
-        ("references", [commit, out]) => references::extract(commit, Path::new(out)),
-        ("validate", [root, out]) => validate(root, "HEAD", out),
-        ("validate", [root, out, commit]) => validate(root, commit, out),
-        ("build", [source, commit, out]) => reproduce::build(source, commit, Path::new(out)).map(drop),
-        ("reproduce", [id, source, out]) => reproduce::check(id, "HEAD", source, Path::new(out)),
-        ("reproduce", [id, source, out, commit]) => reproduce::check(id, commit, source, Path::new(out)),
-        ("stage", [previous, catalog, out, authority, operation @ ..]) => {
-            policy::stage(previous, catalog, Path::new(out), authority, operation)
+        ["validate", root, out] => validate(root, "HEAD", out, &github::Github),
+        ["validate", root, out, commit] => validate(root, commit, out, &github::Github),
+        ["references", commit, out] => references::extract(commit, Path::new(out)),
+        ["reproduce", id, source, out] => reproduce::check(id, "HEAD", source, Path::new(out)),
+        ["reproduce", id, source, out, commit] => reproduce::check(id, commit, source, Path::new(out)),
+        ["reproduce-release", release, source, out] => {
+            reproduce::check_release(Path::new(release), source, Path::new(out))
         }
-        _ => bail!(
-            "expected portable-demo ID SOURCE MODULE OUTPUT, candidate DIRECTORY PUBLISHER DESCRIPTION, references SHA DIRECTORY, validate ROOT CATALOG [COMMIT], build SOURCE COMMIT DIRECTORY, reproduce ID SOURCE DIRECTORY [COMMIT], verify PAIR PUBLIC_KEY or stage PREVIOUS CATALOG OUTPUT PUBLIC_KEY [ACTION MANIFEST PIN]"
-        ),
+        ["attest", release, reproduction, built, reviewer] => {
+            evidence::attest(Path::new(release), Path::new(reproduction), built, reviewer)
+        }
+        ["stage", previous, catalog, out, authority, ..] => {
+            policy::stage(previous, catalog, Path::new(out), authority, &arguments[5..])
+        }
+        ["verify", pair, authority] => policy::verify(Path::new(pair), authority),
+        ["portable-demo", id, source, module, out] => {
+            catalog::portable::stage(id, source, Path::new(module), Path::new(out))
+        }
+        ["rehearse", releases, root, out, commit] => validate(root, commit, out, &Releases(releases.into())),
+        ["pack", authority, releases, out, ..] => {
+            rehearsal::pack(authority, &Releases(releases.into()), Path::new(out), &arguments[4..])
+        }
+        _ => bail!(USAGE),
     }
 }
-fn validate(root: &str, commit: &str, out: &str) -> Result<()> {
-    fs::write(out, catalog::build(Path::new(root), commit, &github::Github)?)?;
+fn validate(root: &str, commit: &str, out: &str, releases: &impl github::Source) -> Result<()> {
+    fs::write(out, catalog::build(Path::new(root), commit, releases)?)?;
     Ok(())
 }
 fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
